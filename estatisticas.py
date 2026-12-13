@@ -9,12 +9,26 @@ sem nada da web. Cada "temporada" é um dict no formato gravado em
                 "confrontos": [[id_a, id_b, id_vencedor, gols_a, gols_b]]}]}
 
 A temporada em andamento entra como mais um item, com `"campeao": None`.
+
+Fase do formato ida e volta (E-023) ganha a chave `"detalhes"`, alinhada
+com `"confrontos"` (mesmo tamanho e ordem):
+
+    {"jogos": [[id_mandante, id_visitante, gols_mandante, gols_visitante],
+               [...]],
+     "penaltis": [pen_a, pen_b] | None}
+
+Nela `gols_a`/`gols_b` do confronto são o agregado dos 2 jogos; em fase
+antiga (sem `"detalhes"`) são os pênaltis do jogo único. Ninguém lê
+`"detalhes"` direto: use `detalhe_do_confronto`.
 """
 
 from collections.abc import Iterator
 
 SEPARADOR_CAMPEONATO = " - "
 CASAS_DECIMAIS_APROVEITAMENTO = 1
+PONTOS_VITORIA = 3
+PONTOS_EMPATE = 1
+PONTOS_DERROTA = 0
 ROTULO_CAMPEAO = "Campeão"
 ROTULO_VICE = "Vice-campeão"
 ROTULO_EM_ANDAMENTO = "Em andamento"
@@ -182,6 +196,68 @@ def confronto_da_final(temporada: dict) -> dict | None:
         "gols_a": gols_a,
         "gols_b": gols_b,
     }
+
+
+def detalhe_do_confronto(fase: dict, indice: int) -> dict:
+    """Devolve os jogos e os pênaltis do confronto `indice` da `fase` (E-023).
+
+    Formato: `{"jogos", "penaltis", "jogo_unico"}`. Fase antiga (sem
+    `"detalhes"`) vira `{"jogos": [], "penaltis": [gols_a, gols_b],
+    "jogo_unico": True}`, porque os gols dela eram de pênalti; fase nova
+    devolve o item de `"detalhes"` com `"jogo_unico": False`. Índice fora
+    de `fase["confrontos"]` (inclusive negativo) levanta `IndexError`.
+    Devolve listas novas: não altera nem expõe o dict recebido.
+    """
+    confrontos = fase["confrontos"]
+    if not 0 <= indice < len(confrontos):
+        raise IndexError(
+            f"Confronto {indice} não existe na fase "
+            f"(ela tem {len(confrontos)})."
+        )
+
+    detalhes = fase.get("detalhes")
+    if detalhes is None:
+        _, _, _, gols_a, gols_b = confrontos[indice]
+        return {"jogos": [], "penaltis": [gols_a, gols_b], "jogo_unico": True}
+
+    detalhe = detalhes[indice]
+    penaltis = detalhe.get("penaltis")
+    return {
+        "jogos": [list(jogo) for jogo in detalhe["jogos"]],
+        "penaltis": list(penaltis) if penaltis is not None else None,
+        "jogo_unico": False,
+    }
+
+
+def pontos_na_temporada(
+    fases: list[dict], id_time: int
+) -> tuple[int, int, int]:
+    """Campanha de `id_time` nas `fases`: `(pontos, saldo, gols_marcados)`.
+
+    Conta cada JOGO (ida e volta separados): vitória 3, empate 1, derrota
+    0, como mandante ou visitante. Pênaltis não dão ponto nem gol. Só fases
+    com `"detalhes"` contam (as antigas não têm placar de partida). A tupla
+    é comparável direto (`max`, `<`) para decidir o mando da final.
+    """
+    pontos = gols_marcados = gols_sofridos = 0
+    for fase in fases:
+        for detalhe in fase.get("detalhes") or []:
+            for id_mandante, id_visitante, gols_m, gols_v in detalhe["jogos"]:
+                if id_mandante == id_time:
+                    gols_pro, gols_contra = gols_m, gols_v
+                elif id_visitante == id_time:
+                    gols_pro, gols_contra = gols_v, gols_m
+                else:
+                    continue
+                if gols_pro > gols_contra:
+                    pontos += PONTOS_VITORIA
+                elif gols_pro == gols_contra:
+                    pontos += PONTOS_EMPATE
+                else:
+                    pontos += PONTOS_DERROTA
+                gols_marcados += gols_pro
+                gols_sofridos += gols_contra
+    return pontos, gols_marcados - gols_sofridos, gols_marcados
 
 
 def temporada_completa(temporada: dict, total_times: int) -> bool:

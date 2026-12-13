@@ -1,11 +1,15 @@
 import copy
 import inspect
 
+import pytest
+
 from estatisticas import (
     campanha_na_temporada,
     confronto_da_final,
     confrontos_do_time,
+    detalhe_do_confronto,
     melhor_campanha,
+    pontos_na_temporada,
     resumo_da_carreira,
     temporada_completa,
 )
@@ -544,3 +548,155 @@ def test_confronto_da_final_aceita_tupla_do_jogo_em_andamento():
     temporada = {"temporada": 2026, "campeao": 2, "fases": [{"nome_fase": "Final", "confrontos": [(1, 2, 2, 0, 3)]}]}
 
     assert confronto_da_final(temporada)["id_vencedor"] == 2
+
+
+# --- Detalhe do confronto e campanha da temporada (E-023-T3) ---
+
+# Fase nova (ida e volta): time_a manda a ida, time_b manda a volta.
+# Confronto 0: 1 x 2 -> ida 1 2x1 2, volta 2 1x1 1, agregado 3x2.
+# Confronto 1: 3 x 4 -> ida 3 0x0 4, volta 4 1x1 3, agregado 1x1, pên. 4x3.
+FASE_NOVA = {
+    "nome_fase": "Semifinal - Copa X",
+    "confrontos": [[1, 2, 1, 3, 2], [3, 4, 3, 1, 1]],
+    "detalhes": [
+        {"jogos": [[1, 2, 2, 1], [2, 1, 1, 1]], "penaltis": None},
+        {"jogos": [[3, 4, 0, 0], [4, 3, 1, 1]], "penaltis": [4, 3]},
+    ],
+}
+# Final: 3 x 1 -> ida 3 0x2 1, volta 1 1x3 3, agregado 3x3, pên. 2x4.
+FASE_FINAL = {
+    "nome_fase": "Final - Copa X",
+    "confrontos": [[3, 1, 1, 3, 3]],
+    "detalhes": [{"jogos": [[3, 1, 0, 2], [1, 3, 1, 3]], "penaltis": [2, 4]}],
+}
+FASE_ANTIGA = {
+    "nome_fase": "Quartas de final - Copa X",
+    "confrontos": [[5, 6, 5, 4, 2]],
+}
+
+
+def test_detalhe_do_confronto_fase_antiga_vira_jogo_unico_com_penaltis():
+    """Sem "detalhes", os gols do confronto eram de pênalti."""
+    assert detalhe_do_confronto(FASE_ANTIGA, 0) == {
+        "jogos": [],
+        "penaltis": [4, 2],
+        "jogo_unico": True,
+    }
+
+
+def test_detalhe_do_confronto_fase_nova_devolve_o_item_alinhado():
+    """Com "detalhes", devolve o item do mesmo índice e jogo_unico False."""
+    assert detalhe_do_confronto(FASE_NOVA, 0) == {
+        "jogos": [[1, 2, 2, 1], [2, 1, 1, 1]],
+        "penaltis": None,
+        "jogo_unico": False,
+    }
+    assert detalhe_do_confronto(FASE_NOVA, 1) == {
+        "jogos": [[3, 4, 0, 0], [4, 3, 1, 1]],
+        "penaltis": [4, 3],
+        "jogo_unico": False,
+    }
+
+
+def test_detalhe_do_confronto_aceita_tuplas_da_memoria():
+    """Confronto, jogos e pênaltis em tupla saem normalizados em lista."""
+    fase_nova = {
+        "nome_fase": "Final",
+        "confrontos": [(1, 2, 2, 1, 1)],
+        "detalhes": [{"jogos": [(1, 2, 1, 0), (2, 1, 1, 0)], "penaltis": (3, 5)}],
+    }
+    fase_antiga = {"nome_fase": "Final", "confrontos": [(1, 2, 1, 5, 4)]}
+
+    assert detalhe_do_confronto(fase_nova, 0) == {
+        "jogos": [[1, 2, 1, 0], [2, 1, 1, 0]],
+        "penaltis": [3, 5],
+        "jogo_unico": False,
+    }
+    assert detalhe_do_confronto(fase_antiga, 0)["penaltis"] == [5, 4]
+
+
+@pytest.mark.parametrize("indice", [2, 10, -1])
+def test_detalhe_do_confronto_indice_fora_da_lista_levanta_index_error(indice):
+    """Índice além do fim (ou negativo) não existe na fase."""
+    with pytest.raises(IndexError):
+        detalhe_do_confronto(FASE_NOVA, indice)
+
+
+def test_detalhe_do_confronto_indice_fora_em_fase_antiga_levanta_index_error():
+    """Fase antiga e fase vazia também recusam índice inexistente."""
+    with pytest.raises(IndexError):
+        detalhe_do_confronto(FASE_ANTIGA, 1)
+    with pytest.raises(IndexError):
+        detalhe_do_confronto({"nome_fase": "Final", "confrontos": []}, 0)
+
+
+def test_detalhe_do_confronto_nao_altera_nem_expoe_a_fase():
+    """Mexer no retorno não muda a fase recebida."""
+    fase = copy.deepcopy(FASE_NOVA)
+    original = copy.deepcopy(fase)
+
+    detalhe = detalhe_do_confronto(fase, 1)
+    detalhe["jogos"][0][2] = 99
+    detalhe["penaltis"][0] = 99
+    detalhe_do_confronto(fase, 0)
+
+    assert fase == original
+
+
+def test_pontos_na_temporada_como_mandante_e_visitante():
+    """Time 1 vence a ida em casa (3) e empata a volta fora (1); o time 2
+    perde a ida fora (0) e empata a volta em casa (1)."""
+    assert pontos_na_temporada([FASE_NOVA], 1) == (4, 1, 3)
+    assert pontos_na_temporada([FASE_NOVA], 2) == (1, -1, 2)
+
+
+def test_pontos_na_temporada_penaltis_nao_contam():
+    """Dois empates (1 + 1) para cada lado; quem venceu nos pênaltis não
+    ganha ponto nem gol a mais."""
+    assert pontos_na_temporada([FASE_NOVA], 3) == (2, 0, 1)
+    assert pontos_na_temporada([FASE_NOVA], 4) == (2, 0, 1)
+
+
+def test_pontos_na_temporada_soma_varias_fases_com_vitoria_fora():
+    """Na final o time 3 perde a ida em casa (0) e vence a volta fora (3);
+    o time 1 vence a ida fora (3) e perde a volta em casa (0)."""
+    fases = [FASE_NOVA, FASE_FINAL]
+
+    assert pontos_na_temporada(fases, 3) == (5, 0, 4)
+    assert pontos_na_temporada(fases, 1) == (7, 1, 6)
+
+
+def test_pontos_na_temporada_fases_antigas_e_quem_nao_jogou_da_zero():
+    """Fase sem "detalhes" não tem placar de partida; time ausente → zeros."""
+    assert pontos_na_temporada([FASE_ANTIGA], 5) == (0, 0, 0)
+    assert pontos_na_temporada([FASE_ANTIGA, FASE_NOVA], 5) == (0, 0, 0)
+    assert pontos_na_temporada([FASE_NOVA, FASE_FINAL], 99) == (0, 0, 0)
+    assert pontos_na_temporada([], 1) == (0, 0, 0)
+
+
+def test_pontos_na_temporada_mistura_fase_antiga_e_nova():
+    """A fase antiga do time é ignorada; a nova conta normalmente."""
+    fase_antiga_com_time_1 = {
+        "nome_fase": "Oitavas de final - Copa X",
+        "confrontos": [[1, 7, 1, 5, 4]],
+    }
+
+    assert pontos_na_temporada([fase_antiga_com_time_1, FASE_NOVA], 1) == (4, 1, 3)
+
+
+def test_pontos_na_temporada_tupla_e_comparavel():
+    """O mando da final compara a tupla direto: pontos, saldo, gols."""
+    fases = [FASE_NOVA, FASE_FINAL]
+
+    assert pontos_na_temporada(fases, 1) > pontos_na_temporada(fases, 3)
+
+
+def test_pontos_na_temporada_nao_altera_as_fases():
+    """A função é pura: as fases recebidas continuam iguais."""
+    fases = copy.deepcopy([FASE_ANTIGA, FASE_NOVA, FASE_FINAL])
+    original = copy.deepcopy(fases)
+
+    pontos_na_temporada(fases, 1)
+    pontos_na_temporada(fases, 3)
+
+    assert fases == original
