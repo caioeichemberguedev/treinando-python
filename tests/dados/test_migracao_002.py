@@ -58,6 +58,17 @@ def pasta_so_001(tmp_path):
 
 
 @pytest.fixture
+def pasta_ate_002(tmp_path):
+    """Pasta com a 001 e a 002 reais — monta um banco na versão 2 (a 003 em
+    diante tem testes próprios)."""
+    pasta = tmp_path / "migracoes_v2"
+    pasta.mkdir()
+    for nome in ("001_inicial.sql", "002_fases_em_andamento.sql"):
+        shutil.copy(PASTA_MIGRACOES / nome, pasta / nome)
+    return pasta
+
+
+@pytest.fixture
 def banco():
     conn = conectar(":memory:")
     yield conn
@@ -83,10 +94,10 @@ def _inserir_confronto(conn, fase_id, *, ordem=1, time_a=1, time_b=2,
 
 # --- estrutura ---------------------------------------------------------------
 
-def test_do_zero_ate_a_2_cria_as_oito_tabelas(banco):
-    migrar(banco)
+def test_do_zero_ate_a_2_cria_as_oito_tabelas(banco, pasta_ate_002):
+    migrar(banco, pasta_ate_002)
 
-    assert versao_atual() == 2
+    assert versao_atual(pasta_ate_002) == 2
     assert versao_do_banco(banco) == 2
     assert _tabelas(banco) == TABELAS_V2
 
@@ -109,7 +120,8 @@ def test_arquivo_nao_controla_transacao_nem_versao():
 
 # --- banco v1 migrando para v2 -----------------------------------------------
 
-def test_banco_v1_com_carreira_e_historico_migra_sem_perder_nada(banco, pasta_so_001):
+def test_banco_v1_com_carreira_e_historico_migra_sem_perder_nada(
+        banco, pasta_so_001, pasta_ate_002):
     migrar(banco, pasta_so_001)
     assert versao_do_banco(banco) == 1
     assert "fases_em_andamento" not in _tabelas(banco)
@@ -121,7 +133,7 @@ def test_banco_v1_com_carreira_e_historico_migra_sem_perder_nada(banco, pasta_so
         gravar_historico(banco, HISTORICO)
     carreira_antes = ler_carreira(banco)
 
-    migrar(banco)
+    migrar(banco, pasta_ate_002)
 
     assert versao_do_banco(banco) == 2
     assert _tabelas(banco) == TABELAS_V2

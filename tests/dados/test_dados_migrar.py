@@ -193,15 +193,17 @@ def test_fixture_conn_esta_migrada_ate_a_versao_atual(conn):
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
 
 
-def test_migrar_real_do_zero_cria_as_oito_tabelas_ate_a_002(banco):
-    """Com a pasta real `dados/migracoes/`: do zero até a versão 2 (E-013 +
-    fases em andamento do E-014)."""
-    assert versao_atual() == 2
+def test_migrar_real_do_zero_cria_as_treze_tabelas_ate_a_003(banco):
+    """Com a pasta real `dados/migracoes/`: do zero até a versão 3 (E-013 +
+    fases em andamento do E-014 + partidas, pesos e fase parcial do E-023)."""
+    assert versao_atual() == 3
     migrar(banco)
-    assert versao_do_banco(banco) == versao_atual() == 2
+    assert versao_do_banco(banco) == versao_atual() == 3
     assert _tabelas(banco) == [
         "carreira", "classificados", "confrontos", "confrontos_em_andamento",
-        "fases", "fases_em_andamento", "temporadas", "times",
+        "confrontos_fase_parcial", "fase_parcial", "fases",
+        "fases_em_andamento", "partidas", "partidas_em_andamento",
+        "partidas_fase_parcial", "temporadas", "times",
     ]
 
 

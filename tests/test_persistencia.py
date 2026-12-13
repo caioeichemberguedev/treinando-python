@@ -156,7 +156,7 @@ def test_salvar_jogo_cria_db_na_versao_atual_do_esquema(dir_saves):
     caminho = dir_saves / f"{NOME}.db"
     assert caminho.exists()
     assert not (dir_saves / f"{NOME}.json").exists()
-    assert _versao_do_arquivo(caminho) == 2 == versao_atual()
+    assert _versao_do_arquivo(caminho) == versao_atual()
 
 
 def test_salvar_e_carregar_devolve_o_mesmo_retrato(dir_saves):
@@ -382,7 +382,7 @@ def test_classificados_none_com_fases_nao_cria_arquivo(dir_saves):
 
 def test_save_na_versao_1_carrega_sem_fases_e_sai_migrado(dir_saves, tmp_path):
     """Save gravado por uma versão antiga do jogo (só a 001): carrega com
-    `fases_da_temporada == []` e o arquivo passa para a versão 2."""
+    `fases_da_temporada == []` e o arquivo passa para a versão atual."""
     pasta_v1 = tmp_path / "migracoes_v1"
     pasta_v1.mkdir()
     shutil.copy(PASTA_MIGRACOES / "001_inicial.sql", pasta_v1 / "001_inicial.sql")
@@ -405,7 +405,7 @@ def test_save_na_versao_1_carrega_sem_fases_e_sai_migrado(dir_saves, tmp_path):
     assert dados["fases_da_temporada"] == []
     assert dados["historico"] == historico
     assert dados["temporada"] == 2027
-    assert _versao_do_arquivo(caminho) == 2 == versao_atual()
+    assert _versao_do_arquivo(caminho) == versao_atual()
 
 
 def test_classificados_none_com_fases_vazias_e_aceito(dir_saves):
