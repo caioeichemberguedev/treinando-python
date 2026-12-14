@@ -19,7 +19,7 @@
 
         {% if final %}
             <section class="card card-final">
-                <h2>Final (pênaltis)</h2>
+                <h2>{% if final.jogo_unico %}Final (pênaltis){% else %}Final{% endif %}</h2>
                 <div class="placar placar-final">
                     <div class="placar-lado{% if final.id_vencedor == final.id_a %} confronto-vencedor{% endif %}">
                         <span class="time">{{ escudo(final.id_a, 20) }}{{ nome_time(final.id_a) }}</span>
@@ -31,6 +31,14 @@
                         {% if final.id_vencedor == final.id_b %}<span class="chip chip-destaque">Campeão</span>{% endif %}
                     </div>
                 </div>
+                {% if not final.jogo_unico %}
+                    <p class="placar-legenda">Agregado{% if final.penaltis %} · Pênaltis {{ final.penaltis[0] }} x {{ final.penaltis[1] }}{% endif %}</p>
+                    <ol class="jogos-confronto">
+                    {% for id_mandante, id_visitante, gols_mandante, gols_visitante in final.jogos %}
+                        <li><span class="rotulo">{{ "Ida" if loop.first else "Volta" }}</span> <span class="jogo-confronto"><span class="jogo-mandante">{{ nome_time(id_mandante) }} <span class="jogo-casa">(em casa)</span></span> <span class="jogo-gols">{{ gols_mandante }} x {{ gols_visitante }}</span> <span class="jogo-visitante">{{ nome_time(id_visitante) }}</span></span></li>
+                    {% endfor %}
+                    </ol>
+                {% endif %}
             </section>
         {% endif %}
 

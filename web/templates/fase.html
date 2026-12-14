@@ -1,5 +1,20 @@
 {% extends "base.html" %}
 
+{# Ida e volta (E-023-T15): os 2 jogos do confronto, mandante primeiro e
+   marcado "(em casa)", placar do ponto de vista do mandante. `detalhe` é o
+   6º item da tupla do confronto ({"jogos": [ida, volta], "penaltis": ...}). #}
+{% macro jogo_do_confronto(rotulo, partida) %}
+                <li><span class="rotulo">{{ rotulo }}</span> <span class="jogo-confronto"><span class="jogo-mandante">{{ nome_time(partida.mandante) }} <span class="jogo-casa">(em casa)</span></span> <span class="jogo-gols">{{ partida.gols_mandante }} x {{ partida.gols_visitante }}</span> <span class="jogo-visitante">{{ nome_time(partida.visitante) }}</span></span></li>
+{% endmacro %}
+
+{% macro jogos_do_confronto(detalhe) %}
+            {% set ida, volta = detalhe.jogos %}
+            <ol class="jogos-confronto">
+{{ jogo_do_confronto("Ida", ida) }}
+{{ jogo_do_confronto("Volta", volta) }}
+            </ol>
+{% endmacro %}
+
 {% block titulo %}{{ nome_fase }} — Jogo de Futebol{% endblock %}
 
 {% block conteudo %}
@@ -31,6 +46,7 @@
                 </div>
             </div>
             <p class="placar-legenda">Agregado{% if detalhe.penaltis %} · Pênaltis {{ detalhe.penaltis[0] }} x {{ detalhe.penaltis[1] }}{% endif %}</p>
+            {{ jogos_do_confronto(detalhe) }}
         </section>
     {% endif %}
 
@@ -50,6 +66,7 @@
                         <span class="time">{{ escudo(time_b, 20) }}{{ nome_time(time_b) }}</span>
                         {% if vencedor == time_b %}<span class="chip chip-acido">Classificado</span>{% endif %}
                     </div>
+                    {{ jogos_do_confronto(detalhe) }}
                 </li>
             {% endfor %}
             </ul>

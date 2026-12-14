@@ -906,6 +906,68 @@ td {
     color: var(--cor-acido);
 }
 
+/* No mini-card o espaço já vem do gap: a legenda fica colada ao placar
+   que ela explica ("3 x 2" / "Agregado") */
+.confronto .placar-legenda {
+    margin: 0;
+    font-size: 0.8rem;
+}
+
+/* Ida e volta (E-023-T15): <ol class="jogos-confronto"> com os 2 jogos abaixo
+   do agregado, na fase (card do jogador e mini-cards) e na final do campeão.
+   Cada <li> = rótulo "Ida"/"Volta" | "Mandante (em casa) 2 x 1 Visitante".
+   Só nomes (sem escudo): os escudos já estão no placar logo acima. */
+.jogos-confronto {
+    display: grid;
+    gap: 0.5rem;
+    max-width: 26rem;
+    margin: var(--espacamento) auto 0;
+    padding: 0.75rem 0 0;
+    list-style: none;
+    border-top: 1px solid var(--cor-linha);
+    font-size: 0.9rem;
+    line-height: 1.35;
+    text-align: left;
+}
+
+.jogos-confronto li {
+    display: grid;
+    grid-template-columns: 3.5rem minmax(0, 1fr);
+    align-items: baseline;
+    gap: 0.5rem;
+}
+
+.jogos-confronto .rotulo {
+    margin: 0;
+}
+
+/* Nomes quebram entre palavras; o placar do jogo nunca quebra */
+.jogo-confronto {
+    min-width: 0;
+    overflow-wrap: break-word;
+}
+
+.jogo-casa {
+    font-size: 0.8rem;
+    color: var(--cor-texto-suave);
+    white-space: nowrap;
+}
+
+.jogo-gols {
+    font-family: var(--fonte-numeros);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--cor-acido);
+    white-space: nowrap;
+}
+
+/* No mini-card (flex em coluna) a lista ocupa a largura toda, sem centralizar */
+.confronto .jogos-confronto {
+    max-width: none;
+    margin: 0.25rem 0 0;
+    font-size: 0.85rem;
+}
+
 /* Celular: o placar grande empilha (time, gols, time) para o chip caber */
 @media (max-width: 30rem) {
     .placar-fase {

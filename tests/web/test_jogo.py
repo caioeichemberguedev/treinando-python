@@ -1273,7 +1273,9 @@ def test_t10_campeao_mostra_o_placar_da_final_com_os_dois_finalistas():
 
     texto = client.get("/campeao").text
 
-    assert "<h2>Final (pênaltis)</h2>" in texto
+    # Final jogada agora é ida e volta (E-023-T15): título sem "(pênaltis)".
+    assert "<h2>Final</h2>" in texto
+    assert "Final (pênaltis)" not in texto
     placar = _bloco_do_placar_da_final(texto)
     assert f'<span class="placar-gols">{gols_a}<span class="placar-x"> x </span>{gols_b}</span>' in placar
     # Os finalistas saem do histórico (ids), então o nome vem do catálogo.
@@ -1335,6 +1337,178 @@ def test_t10_campeao_tem_seguir_primario_e_voltar_secundario():
     assert '<button type="submit" class="botao">Seguir</button>' in texto
     assert re.search(r'<a class="botao botao-secundario" href="[^"]*/">Voltar ao início</a>', texto)
     assert 'class="acoes-centro"' in texto
+
+
+# --- E-023-T15: ida, volta, agregado e pênaltis na fase e no campeão ---------------
+
+def _linha_do_jogo(rotulo, mandante, visitante, gols_mandante, gols_visitante):
+    """HTML de um <li> de `.jogos-confronto`: mandante primeiro, "(em casa)"."""
+    return (
+        f'<li><span class="rotulo">{rotulo}</span> <span class="jogo-confronto">'
+        f'<span class="jogo-mandante">{catalogo.nome_para_exibir(mandante)} '
+        f'<span class="jogo-casa">(em casa)</span></span> '
+        f'<span class="jogo-gols">{gols_mandante} x {gols_visitante}</span> '
+        f'<span class="jogo-visitante">{catalogo.nome_para_exibir(visitante)}</span></span></li>'
+    )
+
+
+def _partida_vence_o_maior_id(mandante, visitante, pesos, rng=None):
+    """`simular_partida` falso: o time de maior id faz 1 x 0 em casa e fora
+    (agregado 2 x 0, nunca vai para os pênaltis)."""
+    if mandante.id > visitante.id:
+        return Partida(mandante, visitante, 1, 0)
+    return Partida(mandante, visitante, 0, 1)
+
+
+def test_t15_fase_mostra_ida_e_volta_com_o_mandante_de_cada_jogo():
+    resposta = _fase_com_o_jogador_na_copa_teste()
+    texto = resposta.text
+    confrontos = resposta.context["confrontos"]
+
+    assert texto.count('<ol class="jogos-confronto">') == len(confrontos) == 2
+    assert texto.count('<span class="jogo-casa">(em casa)</span>') == 2 * len(confrontos)
+    for time_a, time_b, _, _, _, detalhe in confrontos:
+        ida, volta = detalhe["jogos"]
+        # Ida na casa do time_a, volta na casa do time_b.
+        assert ida.mandante is time_a and volta.mandante is time_b
+        linha_ida = _linha_do_jogo("Ida", time_a, time_b, ida.gols_mandante, ida.gols_visitante)
+        linha_volta = _linha_do_jogo("Volta", time_b, time_a, volta.gols_mandante, volta.gols_visitante)
+        assert linha_ida in texto
+        assert linha_volta in texto
+        assert texto.index(linha_ida) < texto.index(linha_volta)
+
+
+def test_t15_card_do_jogador_tem_agregado_e_os_dois_jogos():
+    resposta = _fase_com_o_jogador_na_copa_teste()
+
+    destaque = resposta.text.split("card-jogo-jogador")[1].split("</section>")[0]
+
+    assert '<span class="placar-gols">' in destaque
+    assert '<p class="placar-legenda">Agregado' in destaque
+    assert destaque.count('<ol class="jogos-confronto">') == 1
+    assert destaque.index('class="placar-legenda"') < destaque.index('class="jogos-confronto"')
+
+
+def test_t15_mini_card_le_na_ordem_time_placar_agregado_time_jogos():
+    resposta = _fase_com_o_jogador_na_copa_teste()
+
+    mini = resposta.text.split('<li class="card confronto">')[1].split("</ol>")[0]
+
+    posicoes = [
+        mini.index('class="confronto-time'),
+        mini.index('class="confronto-placar"'),
+        mini.index('class="placar-legenda"'),
+        mini.rindex('class="confronto-time'),
+        mini.index('class="jogos-confronto"'),
+    ]
+    assert posicoes == sorted(posicoes)
+    assert mini.count('class="confronto-time') == 2
+
+
+def test_t15_fase_decidida_no_agregado_nao_fala_em_penaltis(monkeypatch):
+    monkeypatch.setattr(campeonato, "simular_partida", _partida_vence_o_maior_id)
+    client.post("/novo-jogo/time", data={"campeonato": "Copa Teste", "time": "905"})
+
+    resposta = _passar_pela_fase_atual()
+
+    for *_, detalhe in resposta.context["confrontos"]:
+        assert detalhe["penaltis"] is None
+    assert "Pênaltis" not in resposta.text
+    assert "Decidido nos pênaltis" not in resposta.text
+    assert resposta.text.count('<p class="placar-legenda">Agregado</p>') == 2
+    # O chip "Classificado" continua, um por confronto.
+    assert resposta.text.count(">Classificado</span>") == 2
+
+
+def _campeao_com_final(fase_final):
+    """Jogo no "Campeonato Teste" (ids 901 e 902) com a temporada atual
+    encerrada pela `fase_final` (formato de ids do histórico)."""
+    client.post("/novo-jogo/time", data={"campeonato": "Campeonato Teste", "time": "901"})
+    jogo = estado.obter_jogo()
+    id_campeao = fase_final["confrontos"][0][2]
+    jogo.campeao = next(t for t in jogo.times_do_campeonato if t.id == id_campeao)
+    jogo.historico = [{"temporada": jogo.temporada, "campeao": id_campeao, "fases": [fase_final]}]
+    return client.get("/campeao").text
+
+
+def test_t15_campeao_final_de_ida_e_volta_com_os_dois_jogos_e_agregado():
+    texto = _campeao_com_final({
+        "nome_fase": "Final",
+        "confrontos": [[901, 902, 902, 1, 3]],
+        "detalhes": [{"jogos": [[901, 902, 1, 2], [902, 901, 1, 0]], "penaltis": None}],
+    })
+
+    card = texto.split('class="card card-final"')[1].split("</section>")[0]
+    assert "<h2>Final</h2>" in card
+    assert '<span class="placar-gols">1<span class="placar-x"> x </span>3</span>' in card
+    assert '<p class="placar-legenda">Agregado</p>' in card
+    assert "Pênaltis" not in card
+    linha_ida = _linha_do_jogo("Ida", 901, 902, 1, 2)
+    linha_volta = _linha_do_jogo("Volta", 902, 901, 1, 0)
+    assert linha_ida in card and linha_volta in card
+    assert card.index(linha_ida) < card.index(linha_volta)
+    # Os jogos vêm só com o nome: os 2 escudos são os do placar.
+    assert card.count('class="escudo"') == 2
+
+
+def test_t15_campeao_final_empatada_mostra_os_penaltis():
+    texto = _campeao_com_final({
+        "nome_fase": "Final",
+        "confrontos": [[901, 902, 901, 2, 2]],
+        "detalhes": [{"jogos": [[901, 902, 2, 1], [902, 901, 1, 0]], "penaltis": [4, 3]}],
+    })
+
+    card = texto.split('class="card card-final"')[1].split("</section>")[0]
+    assert "<h2>Final</h2>" in card
+    assert '<p class="placar-legenda">Agregado · Pênaltis 4 x 3</p>' in card
+    assert card.count("<li>") == 2
+
+
+def test_t15_campeao_final_de_save_antigo_continua_jogo_unico():
+    texto = _campeao_com_final({"nome_fase": "Final", "confrontos": [[901, 902, 901, 4, 3]]})
+
+    card = texto.split('class="card card-final"')[1].split("</section>")[0]
+    assert "<h2>Final (pênaltis)</h2>" in card
+    assert '<span class="placar-gols">4<span class="placar-x"> x </span>3</span>' in card
+    assert "jogos-confronto" not in card
+    assert "Agregado" not in card
+
+
+def test_t15_penaltis_na_orientacao_do_confronto_quando_o_time_b_vence(monkeypatch):
+    """Agregado 2 x 2 (1 x 1 nos 2 jogos) e o time_b vence os pênaltis por
+    4 x 2: a legenda fica "Pênaltis 2 x 4" (time_a à esquerda, como o placar)."""
+    monkeypatch.setattr(campeonato, "simular_partida",
+                        lambda mandante, visitante, pesos, rng=None: Partida(mandante, visitante, 1, 1))
+    monkeypatch.setattr(campeonato, "disputa_penaltis",
+                        lambda time_a, time_b, interativo=False: (time_b, 2, 4))
+
+    resposta = _fase_sem_o_jogador()
+
+    confrontos = resposta.context["confrontos"]
+    assert len(confrontos) == 2
+    for time_a, time_b, vencedor, gols_a, gols_b, detalhe in confrontos:
+        assert (gols_a, gols_b) == (2, 2)
+        assert vencedor is time_b
+        assert list(detalhe["penaltis"]) == [2, 4]
+    assert resposta.text.count('<p class="placar-legenda">Agregado · Pênaltis 2 x 4</p>') == 2
+    assert "Pênaltis 4 x 2" not in resposta.text
+    assert resposta.text.count('<span class="jogo-gols">1 x 1</span>') == 4
+
+
+def test_t15_campeao_final_nos_penaltis_vencida_pelo_time_b():
+    texto = _campeao_com_final({
+        "nome_fase": "Final",
+        "confrontos": [[901, 902, 902, 1, 1]],
+        "detalhes": [{"jogos": [[901, 902, 0, 1], [902, 901, 0, 1]], "penaltis": [3, 5]}],
+    })
+
+    card = texto.split('class="card card-final"')[1].split("</section>")[0]
+    assert "<h2>Final</h2>" in card
+    assert '<p class="placar-legenda">Agregado · Pênaltis 3 x 5</p>' in card
+    assert _linha_do_jogo("Ida", 901, 902, 0, 1) in card
+    assert _linha_do_jogo("Volta", 902, 901, 0, 1) in card
+    lado_vencedor = card.split('confronto-vencedor">')[1].split("</div>")[0]
+    assert catalogo.nome_para_exibir(902) in lado_vencedor
 
 
 # --- E-023-T9: pesos da partida no novo jogo ----------------------------------
