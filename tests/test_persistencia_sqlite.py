@@ -463,3 +463,126 @@ def test_save_da_versao_2_carrega_com_pesos_padrao(tmp_path, times):
     assert dados["temporada"] == 2027
     assert _ids(dados["classificados"]) == _ids(times[:4])
     assert _pesos_no_arquivo(nome) == (5, 5, 5, 5)
+
+
+# --- 6. Fase parcial no save (E-023-T20) ------------------------------------
+
+
+def _fase_parcial(times, volta=None):
+    """Quartas de 8 times: 3 bots decididos (um nos pênaltis) e o jogador
+    (times[0]) com a ida jogada contra times[1]."""
+    ids = _ids(times[:8])
+    return {
+        "nome_fase": "Quartas de final - Copa do Brasil",
+        "confrontos": [
+            [ids[2], ids[3], ids[2], 3, 1],
+            [ids[4], ids[5], ids[5], 2, 2],
+            [ids[6], ids[7], ids[7], 0, 2],
+        ],
+        "detalhes": [
+            {"jogos": [[ids[2], ids[3], 2, 0], [ids[3], ids[2], 1, 1]], "penaltis": None},
+            {"jogos": [[ids[4], ids[5], 1, 1], [ids[5], ids[4], 1, 1]], "penaltis": [3, 4]},
+            {"jogos": [[ids[6], ids[7], 0, 1], [ids[7], ids[6], 1, 0]], "penaltis": None},
+        ],
+        "pendente": {"id_a": ids[0], "id_b": ids[1], "ida": [2, 1], "volta": volta},
+    }
+
+
+def _contar_no_save(nome, tabela):
+    # `tabela` é sempre um nome fixo do próprio teste, nunca valor de fora.
+    with abrir(persistencia._caminho_save(nome), somente_leitura=True) as conn:
+        return conn.execute(f"SELECT COUNT(*) FROM {tabela}").fetchone()[0]
+
+
+def test_fase_parcial_so_com_a_ida_faz_ida_e_volta_no_save(times):
+    nome = persistencia.gerar_nome_save()
+    fase = _fase_parcial(times)
+
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2026, times[:8], fase_parcial=fase)
+
+    dados = persistencia.carregar_jogo_salvo(nome)
+    assert dados["fase_parcial"] == fase
+    # A fase parcial nunca entra nas fases já fechadas da temporada.
+    assert dados["fases_da_temporada"] == []
+
+
+def test_fase_parcial_com_volta_empatada_e_fases_anteriores(times):
+    nome = persistencia.gerar_nome_save()
+    fase = _fase_parcial(times, volta=[0, 1])
+    oitavas = [{"nome_fase": "Oitavas de final - Copa do Brasil",
+                "confrontos": [[times[0].id, times[8].id, times[0].id, 3, 2]]}]
+
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2026, times[:8],
+                             fases_da_temporada=oitavas, fase_parcial=fase)
+
+    dados = persistencia.carregar_jogo_salvo(nome)
+    assert dados["fase_parcial"] == fase
+    assert dados["fases_da_temporada"] == oitavas
+
+
+def test_fase_parcial_final_sem_bots(times):
+    nome = persistencia.gerar_nome_save()
+    fase = {
+        "nome_fase": "Final - Copa do Brasil",
+        "confrontos": [],
+        "detalhes": [],
+        "pendente": {"id_a": times[1].id, "id_b": times[0].id, "ida": [0, 0], "volta": None},
+    }
+
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2026, times[:2], fase_parcial=fase)
+
+    assert persistencia.carregar_jogo_salvo(nome)["fase_parcial"] == fase
+
+
+def test_salvar_sem_fase_parcial_apaga_a_anterior(times):
+    nome = persistencia.gerar_nome_save()
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2026, times[:8],
+                             fase_parcial=_fase_parcial(times))
+
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2026, times[:4])
+
+    assert persistencia.carregar_jogo_salvo(nome)["fase_parcial"] is None
+    for tabela in ("fase_parcial", "confrontos_fase_parcial", "partidas_fase_parcial"):
+        assert _contar_no_save(nome, tabela) == 0
+
+
+def test_fase_parcial_sem_classificados_levanta_antes_de_tocar_no_arquivo(times):
+    nome = persistencia.gerar_nome_save()
+
+    with pytest.raises(ValueError, match="fase parcial"):
+        persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2027, None,
+                                 fase_parcial=_fase_parcial(times))
+
+    assert not os.path.exists(persistencia._caminho_save(nome))
+
+
+def test_fase_parcial_invalida_mantem_o_save_anterior(times):
+    nome = persistencia.gerar_nome_save()
+    fase = _fase_parcial(times)
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2026, times[:8], fase_parcial=fase)
+    invalida = _fase_parcial(times, volta=[-1, 0])
+
+    with pytest.raises(sqlite3.IntegrityError):
+        persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2027, times[:8], fase_parcial=invalida)
+
+    dados = persistencia.carregar_jogo_salvo(nome)
+    assert dados["temporada"] == 2026
+    assert dados["fase_parcial"] == fase
+
+
+def test_save_da_versao_2_carrega_sem_fase_parcial(tmp_path, times):
+    pasta = tmp_path / "migracoes_v2"
+    pasta.mkdir()
+    for nome_migracao in ("001_inicial.sql", "002_fases_em_andamento.sql"):
+        shutil.copy(PASTA_MIGRACOES / nome_migracao, pasta / nome_migracao)
+    nome = persistencia.gerar_nome_save()
+    os.makedirs(persistencia.DIR_SAVES, exist_ok=True)
+    with abrir(persistencia._caminho_save(nome), criar=True) as conn:
+        migrar(conn, pasta)
+        assert versao_do_banco(conn) == 2
+        with conn:
+            gravar_carreira(conn, CAMPEONATO, 2027, times[0], times[:4])
+
+    dados = persistencia.carregar_jogo_salvo(nome)
+
+    assert dados["fase_parcial"] is None

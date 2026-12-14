@@ -8,7 +8,9 @@
   `PRAGMA user_version` do banco (`dados.migrar`). Saves `.json` antigos
   ficam no disco, mas fora da lista. Além do histórico das temporadas
   concluídas, o save guarda as fases já jogadas da temporada em andamento
-  (E-014), no mesmo formato de `historico[i]["fases"]`.
+  (E-014), no mesmo formato de `historico[i]["fases"]`, e a fase parcial
+  (fase em jogo salva depois do jogo de ida do jogador, E-023; formato em
+  `dados.repositorios.fase_parcial`).
 """
 
 import os
@@ -21,6 +23,7 @@ from campeonato import unificar_time_escolhido
 from dados.conexao import abrir
 from dados.migrar import migrar, versao_atual, versao_do_banco
 from dados.repositorios.carreira import gravar_carreira, ler_carreira
+from dados.repositorios.fase_parcial import gravar_fase_parcial, ler_fase_parcial
 from dados.repositorios.historico import (
     gravar_fases_em_andamento,
     gravar_historico,
@@ -182,7 +185,7 @@ def listar_saves():
 
 
 def salvar_jogo(nome_save, campeonato, time_escolhido, temporada, classificados, historico=None,
-                fases_da_temporada=None, pesos=None):
+                fases_da_temporada=None, pesos=None, fase_parcial=None):
     """Grava o retrato completo da carreira em `saves/<nome>.db`, numa
     transação só: se der erro no meio, o save anterior fica intacto.
 
@@ -193,10 +196,14 @@ def salvar_jogo(nome_save, campeonato, time_escolhido, temporada, classificados,
     `pesos` = pesos do motor de partida da carreira (`partida.Pesos`,
     E-023); `None` grava `Pesos()` (equilibrado). Os chamadores do jogo
     sempre passam os pesos da carreira — o `None` é para chamadas antigas.
+    `fase_parcial` = fase em jogo salva no meio (depois da ida do jogador
+    ou da volta empatada, E-023; formato em
+    `dados.repositorios.fase_parcial`); `None` apaga a gravada. Ela nunca
+    entra em `fases_da_temporada`.
 
     Levanta `ValueError` antes de tocar no arquivo se `classificados` for
-    `None` com fases não vazias (temporada não sorteada não tem fases
-    jogadas).
+    `None` com fases não vazias ou com fase parcial (temporada não sorteada
+    não tem fases jogadas nem fase em jogo).
 
     Levanta `SaveTravado` (com o `sqlite3.OperationalError` original em
     `__cause__`) se o arquivo estiver em uso por outra conexão além do
@@ -206,6 +213,10 @@ def salvar_jogo(nome_save, campeonato, time_escolhido, temporada, classificados,
     if classificados is None and fases_da_temporada:
         raise ValueError(
             "Temporada ainda não sorteada (classificados=None) não pode ter fases jogadas."
+        )
+    if classificados is None and fase_parcial is not None:
+        raise ValueError(
+            "Temporada ainda não sorteada (classificados=None) não pode ter fase parcial."
         )
 
     os.makedirs(DIR_SAVES, exist_ok=True)
@@ -217,6 +228,7 @@ def salvar_jogo(nome_save, campeonato, time_escolhido, temporada, classificados,
                                 pesos if pesos is not None else Pesos())
                 gravar_historico(conn, historico or [])
                 gravar_fases_em_andamento(conn, fases_da_temporada)
+                gravar_fase_parcial(conn, fase_parcial)
     except sqlite3.OperationalError as erro:
         if _erro_de_trava(erro):
             raise SaveTravado(MENSAGEM_SAVE_TRAVADO) from erro
@@ -246,10 +258,12 @@ def carregar_jogo_salvo(nome_save):
     próprios desta carreira.
 
     Devolve {"campeonato", "time_escolhido", "temporada", "classificados",
-    "historico", "fases_da_temporada", "pesos"} (`fases_da_temporada` =
-    fases já jogadas da temporada em andamento, `[]` em save antigo;
-    `pesos` = `partida.Pesos` da carreira, `Pesos()` em save de antes do
-    E-023), ou None se o save não existir ou não for válido (o arquivo
+    "historico", "fases_da_temporada", "pesos", "fase_parcial"}
+    (`fases_da_temporada` = fases já jogadas da temporada em andamento, `[]`
+    em save antigo; `pesos` = `partida.Pesos` da carreira, `Pesos()` em save
+    de antes do E-023; `fase_parcial` = fase em jogo salva no meio, no
+    formato de `dados.repositorios.fase_parcial`, ou `None` se não houver),
+    ou None se o save não existir ou não for válido (o arquivo
     nunca é criado).
     """
     caminho = _caminho_save(nome_save)
@@ -264,6 +278,7 @@ def carregar_jogo_salvo(nome_save):
             carreira = ler_carreira(conn)
             historico = ler_historico(conn)
             fases_da_temporada = ler_fases_em_andamento(conn)
+            fase_parcial = ler_fase_parcial(conn)
     except (sqlite3.Error, ValueError):
         return None
 
@@ -285,6 +300,7 @@ def carregar_jogo_salvo(nome_save):
         "historico": historico,
         "fases_da_temporada": fases_da_temporada,
         "pesos": carreira["pesos"],
+        "fase_parcial": fase_parcial,
     }
 
 
