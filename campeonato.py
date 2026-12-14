@@ -1,5 +1,7 @@
 import random
 
+from estatisticas import pontos_na_temporada
+from partida import Partida, simular_partida
 from penaltis import disputa_penaltis
 
 NOMES_FASE = {
@@ -130,14 +132,50 @@ def gerar_rodadas(classificados, time_escolhido=None, campeonato=""):
         classificados = proxima_fase
 
 
+def placar_ida_e_volta(ida, volta, agregado, penaltis=None):
+    """Placar de um confronto ida e volta (E-023), do ponto de vista de
+    `time_a` (primeiro número = gols do `time_a`).
+
+    `ida`, `volta` e `agregado` são pares `(gols_a, gols_b)`; `penaltis` é
+    `(pen_a, pen_b)` ou `None`. Devolve `(jogos, resumo)`, por exemplo
+    `("2x1 | 0x1", "agregado 2x2, pên. 4x3")` — sem pênaltis, o trecho
+    "pên." some. Separado em dois para o nome do `time_b` ir no meio.
+    """
+    jogos = f"{ida[0]}x{ida[1]} | {volta[0]}x{volta[1]}"
+    resumo = f"agregado {agregado[0]}x{agregado[1]}"
+    if penaltis is not None:
+        resumo += f", pên. {penaltis[0]}x{penaltis[1]}"
+    return jogos, resumo
+
+
 def exibir_rodada(nome_fase, confrontos):
+    """Imprime os confrontos de uma fase.
+
+    Tupla de 5 (jogo único/pênaltis, formato antigo): `A 4 x 3 B -> A`.
+    Tupla de 6 (ida e volta, E-023): `A 2x1 | 0x1 B (agregado 2x2, pên.
+    4x3) -> A`, com os placares do ponto de vista de `time_a`. As duas
+    formas podem aparecer na mesma lista.
+    """
     print(f"\n--- {nome_fase} ---")
 
-    largura_a = max(len(time_a) for time_a, _, _, _, _ in confrontos)
-    largura_b = max(len(time_b) for _, time_b, _, _, _ in confrontos)
+    largura_a = max(len(confronto[0]) for confronto in confrontos)
+    largura_b = max(len(confronto[1]) for confronto in confrontos)
 
-    for time_a, time_b, vencedor, gols_a, gols_b in confrontos:
-        print(f"{time_a:<{largura_a}} {gols_a} x {gols_b} {time_b:<{largura_b}} -> {vencedor}")
+    for confronto in confrontos:
+        time_a, time_b, vencedor, gols_a, gols_b = confronto[:5]
+        if len(confronto) == 5:
+            print(f"{time_a:<{largura_a}} {gols_a} x {gols_b} {time_b:<{largura_b}} -> {vencedor}")
+            continue
+
+        detalhe = confronto[5]
+        ida, volta = detalhe["jogos"]
+        jogos, resumo = placar_ida_e_volta(
+            (ida.gols_mandante, ida.gols_visitante),
+            (volta.gols_visitante, volta.gols_mandante),
+            (gols_a, gols_b),
+            detalhe["penaltis"],
+        )
+        print(f"{time_a:<{largura_a}} {jogos} {time_b:<{largura_b}} ({resumo}) -> {vencedor}")
 
 
 def _separar_bye(classificados):
@@ -258,14 +296,250 @@ def registro_da_fase(nome_fase, confrontos):
     `{"nome_fase": nome_fase, "confrontos": [[id_a, id_b, id_vencedor,
     gols_a, gols_b], ...]}` — com listas (não tuplas), que é o formato
     gravado no JSON. Não altera a lista recebida.
+
+    Tuplas de 6 (ida e volta, E-023, com o `detalhe` no fim) geram também
+    a chave `"detalhes"`, alinhada com `"confrontos"` (ids, sem os minutos
+    dos gols). Com tuplas de 5 a fase sai igual a antes, sem a chave.
+    Misturar tuplas de 5 e de 6 na mesma fase levanta `ValueError`; fase
+    sem confrontos sai sem `"detalhes"`.
     """
-    return {
+    tamanhos = {len(confronto) for confronto in confrontos}
+    if len(tamanhos) > 1:
+        raise ValueError(
+            "Uma fase não pode misturar confrontos de jogo único com "
+            "confrontos de ida e volta."
+        )
+
+    registro = {
         "nome_fase": nome_fase,
         "confrontos": [
             [time_a.id, time_b.id, vencedor.id, gols_a, gols_b]
-            for time_a, time_b, vencedor, gols_a, gols_b in confrontos
+            for time_a, time_b, vencedor, gols_a, gols_b, *_ in confrontos
         ],
     }
+    if tamanhos == {6}:
+        registro["detalhes"] = [_detalhe_em_ids(confronto[5]) for confronto in confrontos]
+    return registro
+
+
+def _jogo_em_ids(partida):
+    """`Partida` → `[id_mandante, id_visitante, gols_mandante,
+    gols_visitante]` (formato de `"detalhes"`; os minutos dos gols não vão
+    para o histórico)."""
+    return [
+        partida.mandante.id,
+        partida.visitante.id,
+        partida.gols_mandante,
+        partida.gols_visitante,
+    ]
+
+
+def _detalhe_em_ids(detalhe):
+    """Detalhe em memória (`{"jogos": [Partida, ...], "penaltis": (a, b) |
+    None}`) → item de `"detalhes"`, com ids e listas."""
+    penaltis = detalhe["penaltis"]
+    return {
+        "jogos": [_jogo_em_ids(partida) for partida in detalhe["jogos"]],
+        "penaltis": list(penaltis) if penaltis is not None else None,
+    }
+
+
+def eh_fase_final(classificados):
+    """A fase montada com `classificados` é a final de verdade: exatamente
+    2 times vivos (com 3, o confronto único + bye ainda não é a final)."""
+    return len(classificados) == 2
+
+
+def decidir_mando(time_x, time_y, eh_final, fases_da_temporada, rng=None):
+    """Decide o mando de um confronto: devolve `(time_a, time_b)`, com
+    `time_a` mandante da ida e `time_b` da volta (E-023, decisão 3).
+
+    - Fora da final: sorteio (`rng.random()`, ou o módulo `random` com
+      `rng=None`).
+    - Na final (`eh_final=True`): quem tem a melhor campanha nas
+      `fases_da_temporada` já jogadas (`estatisticas.pontos_na_temporada`:
+      pontos, depois saldo, depois gols marcados) manda a volta e vira
+      `time_b`; empatando tudo, sorteio.
+    """
+    if eh_final:
+        fases = fases_da_temporada or []
+        campanha_x = pontos_na_temporada(fases, time_x.id)
+        campanha_y = pontos_na_temporada(fases, time_y.id)
+        if campanha_x > campanha_y:
+            return time_y, time_x
+        if campanha_y > campanha_x:
+            return time_x, time_y
+
+    sorteio = rng if rng is not None else random
+    if sorteio.random() < 0.5:
+        return time_x, time_y
+    return time_y, time_x
+
+
+def agregado_do_confronto(ida, volta):
+    """Soma os 2 jogos em `(gols_a, gols_b)`, com `time_a` = mandante da
+    ida e visitante da volta. Gol fora de casa vale igual aos outros."""
+    return (
+        ida.gols_mandante + volta.gols_visitante,
+        ida.gols_visitante + volta.gols_mandante,
+    )
+
+
+def confronto_ida_e_volta(time_a, time_b, ida, volta, penaltis=None):
+    """Monta a tupla de 6 `(time_a, time_b, vencedor, gols_a, gols_b,
+    detalhe)` a partir dos 2 jogos já jogados (e dos pênaltis, se houve).
+
+    `gols_a`/`gols_b` = agregado; `detalhe = {"jogos": [ida, volta],
+    "penaltis": (pen_a, pen_b) | None}`. Com agregado diferente, vence
+    quem fez mais gols (e `penaltis` precisa ser `None`); com agregado
+    empatado, `penaltis` é obrigatório e decide (não pode empatar) —
+    senão `ValueError`. Não chama `registrar_vitoria`/`registrar_eliminacao`.
+    """
+    gols_a, gols_b = agregado_do_confronto(ida, volta)
+    if gols_a != gols_b:
+        if penaltis is not None:
+            raise ValueError("Confronto decidido no agregado não vai para os pênaltis.")
+        vencedor = time_a if gols_a > gols_b else time_b
+    else:
+        if penaltis is None:
+            raise ValueError("Agregado empatado precisa ser decidido nos pênaltis.")
+        pen_a, pen_b = penaltis
+        if pen_a == pen_b:
+            raise ValueError("A disputa de pênaltis não pode terminar empatada.")
+        vencedor = time_a if pen_a > pen_b else time_b
+        penaltis = (pen_a, pen_b)
+    detalhe = {"jogos": [ida, volta], "penaltis": penaltis}
+    return time_a, time_b, vencedor, gols_a, gols_b, detalhe
+
+
+def simular_confronto(time_a, time_b, pesos, rng=None):
+    """Simula um confronto inteiro sem jogador humano (E-023, decisão 4).
+
+    Ida com `time_a` em casa, volta com `time_b` em casa e, se o agregado
+    empatar, `disputa_penaltis(interativo=False)` (gol fora não desempata).
+    Devolve a tupla de 6 de `confronto_ida_e_volta`. O `rng` vai para as
+    partidas (os pênaltis usam o módulo `random`, como sempre). Não chama
+    `registrar_vitoria`/`registrar_eliminacao` — isso fica com quem monta
+    a fase, como hoje.
+    """
+    ida = simular_partida(time_a, time_b, pesos, rng)
+    volta = simular_partida(time_b, time_a, pesos, rng)
+    penaltis = None
+    gols_a, gols_b = agregado_do_confronto(ida, volta)
+    if gols_a == gols_b:
+        _, pen_a, pen_b = disputa_penaltis(time_a, time_b, interativo=False)
+        penaltis = (pen_a, pen_b)
+    return confronto_ida_e_volta(time_a, time_b, ida, volta, penaltis)
+
+
+def montar_fase_parcial(nome_fase, confrontos_resolvidos, pendente, partidas_do_jogador):
+    """Monta, em ids, a fase parcial (jogo de ida do jogador salvo, E-023).
+
+    - `confrontos_resolvidos`: tuplas de 6 dos bots já decididos na fase;
+    - `pendente`: `(time_a, time_b)` do confronto do jogador, na ordem de
+      mando (`time_a` manda a ida);
+    - `partidas_do_jogador`: `[ida]` ou `[ida, volta]` (`Partida`), com
+      `time_a` em casa na ida e `time_b` na volta.
+
+    Devolve `{"nome_fase", "confrontos", "detalhes", "pendente": {"id_a",
+    "id_b", "ida": [gols_a, gols_b], "volta": [gols_a, gols_b] | None}}` —
+    gols do pendente sempre do ponto de vista de `time_a`/`time_b` (não de
+    mandante/visitante). O bye não entra: ao retomar, ele sai de
+    `classificados`. `ValueError` com 0 ou mais de 2 partidas ou com o
+    mando trocado. Não altera os argumentos.
+    """
+    if not 1 <= len(partidas_do_jogador) <= 2:
+        raise ValueError("A fase parcial precisa da ida (e, no máximo, da volta) do jogador.")
+
+    time_a, time_b = pendente
+    ida = partidas_do_jogador[0]
+    if ida.mandante != time_a or ida.visitante != time_b:
+        raise ValueError("No jogo de ida, o time_a do confronto precisa ser o mandante.")
+
+    volta = None
+    if len(partidas_do_jogador) == 2:
+        partida_volta = partidas_do_jogador[1]
+        if partida_volta.mandante != time_b or partida_volta.visitante != time_a:
+            raise ValueError("No jogo de volta, o time_b do confronto precisa ser o mandante.")
+        volta = [partida_volta.gols_visitante, partida_volta.gols_mandante]
+
+    registro = registro_da_fase(nome_fase, list(confrontos_resolvidos))
+    return {
+        "nome_fase": nome_fase,
+        "confrontos": registro["confrontos"],
+        "detalhes": registro.get("detalhes", []),
+        "pendente": {
+            "id_a": time_a.id,
+            "id_b": time_b.id,
+            "ida": [ida.gols_mandante, ida.gols_visitante],
+            "volta": volta,
+        },
+    }
+
+
+def retomar_fase_parcial(classificados, fase_parcial):
+    """Remonta a fase parcial salva (`montar_fase_parcial`) com as `Equipe`
+    de `classificados` — a lista da fase em jogo, com o bye no fim em total
+    ímpar —, sem simular nada e sem `registrar_vitoria`/
+    `registrar_eliminacao` (os bots já somaram finanças/fãs no retrato
+    salvo dos times).
+
+    Devolve `(nome_fase, confrontos_resolvidos, confronto_pendente,
+    proximos_parciais, partidas_do_jogador)`: os 4 primeiros no formato de
+    `montar_confrontos_fase` (confrontos em tuplas de 6, proximos com o
+    bye no fim) e `partidas_do_jogador` = `[ida]` ou `[ida, volta]`
+    (`Partida` sem os minutos dos gols, que não são salvos). As `Equipe`
+    são os próprios objetos de `classificados` (identidade `is`), achados
+    pelo id; id que não está lá levanta `ValueError`. Não altera os
+    argumentos.
+    """
+    classificados = list(classificados)
+    avanca_direto = _separar_bye(classificados)
+    por_id = {time.id: time for time in classificados}
+
+    def achar(id_time):
+        if id_time not in por_id:
+            raise ValueError(f"O time de id {id_time} da fase parcial não está nos classificados.")
+        return por_id[id_time]
+
+    detalhes = fase_parcial.get("detalhes") or []
+    confrontos_resolvidos = []
+    proximos_parciais = []
+    for indice, (id_a, id_b, id_vencedor, gols_a, gols_b) in enumerate(fase_parcial["confrontos"]):
+        detalhe = detalhes[indice]
+        jogos = [
+            Partida(achar(id_mandante), achar(id_visitante), gols_m, gols_v)
+            for id_mandante, id_visitante, gols_m, gols_v in detalhe["jogos"]
+        ]
+        penaltis = detalhe.get("penaltis")
+        detalhe_em_memoria = {
+            "jogos": jogos,
+            "penaltis": tuple(penaltis) if penaltis is not None else None,
+        }
+        vencedor = achar(id_vencedor)
+        confrontos_resolvidos.append(
+            (achar(id_a), achar(id_b), vencedor, gols_a, gols_b, detalhe_em_memoria)
+        )
+        proximos_parciais.append(vencedor)
+
+    if avanca_direto is not None:
+        proximos_parciais.append(avanca_direto)
+
+    pendente = fase_parcial["pendente"]
+    time_a, time_b = achar(pendente["id_a"]), achar(pendente["id_b"])
+    gols_ida_a, gols_ida_b = pendente["ida"]
+    partidas_do_jogador = [Partida(time_a, time_b, gols_ida_a, gols_ida_b)]
+    if pendente.get("volta") is not None:
+        gols_volta_a, gols_volta_b = pendente["volta"]
+        partidas_do_jogador.append(Partida(time_b, time_a, gols_volta_b, gols_volta_a))
+
+    return (
+        fase_parcial["nome_fase"],
+        confrontos_resolvidos,
+        (time_a, time_b),
+        proximos_parciais,
+        partidas_do_jogador,
+    )
 
 
 def montar_classificacao(fases):

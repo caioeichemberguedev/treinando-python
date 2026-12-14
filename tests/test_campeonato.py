@@ -3,18 +3,28 @@ import random
 
 import pytest
 
+import campeonato
 from campeonato import (
     adversario_na_proxima_fase,
+    agregado_do_confronto,
+    confronto_ida_e_volta,
+    decidir_mando,
+    eh_fase_final,
+    exibir_rodada,
     gerar_rodadas,
     montar_classificacao,
     montar_confrontos_fase,
+    montar_fase_parcial,
     numero_da_fase,
     registro_da_fase,
+    retomar_fase_parcial,
+    simular_confronto,
     sortear_classificados,
     total_de_fases,
     unificar_time_escolhido,
 )
 from equipe import Equipe
+from partida import Partida, Pesos
 
 
 def test_sortear_classificados_retorna_os_mesmos_times():
@@ -456,3 +466,499 @@ def test_numero_da_fase_bate_com_o_chaveamento_real(total_times):
     total = total_de_fases(total_times)
     assert len(numeros) == total
     assert numeros == [(n, total) for n in range(1, total + 1)]
+
+
+# --- Ida e volta (E-023-T8) ---
+
+
+class _RngFixo:
+    """`rng` falso: devolve sempre o mesmo `random()` e conta as chamadas."""
+
+    def __init__(self, valor):
+        self.valor = valor
+        self.chamadas = 0
+
+    def random(self):
+        self.chamadas += 1
+        return self.valor
+
+
+def _fase_com_jogos(nome, jogos_por_confronto):
+    """Fase nova (com `"detalhes"`) a partir dos jogos em ids.
+
+    `jogos_por_confronto` = `[(id_a, id_b, [[id_m, id_v, gm, gv], ...]), ...]`;
+    vencedor/gols do confronto não importam para a campanha.
+    """
+    return {
+        "nome_fase": nome,
+        "confrontos": [[id_a, id_b, id_a, 0, 0] for id_a, id_b, _ in jogos_por_confronto],
+        "detalhes": [{"jogos": jogos, "penaltis": None} for _, _, jogos in jogos_por_confronto],
+    }
+
+
+def _roteirizar_partidas(monkeypatch, placares):
+    """Troca `simular_partida` por uma que devolve os `placares`
+    `(gols_mandante, gols_visitante)` na ordem e registra as chamadas."""
+    fila = list(placares)
+    chamadas = []
+
+    def falsa(mandante, visitante, pesos, rng=None):
+        chamadas.append((mandante, visitante, pesos, rng))
+        gols_m, gols_v = fila.pop(0)
+        return Partida(mandante, visitante, gols_m, gols_v)
+
+    monkeypatch.setattr(campeonato, "simular_partida", falsa)
+    return chamadas
+
+
+def _roteirizar_penaltis(monkeypatch, pen_a, pen_b):
+    """Troca `disputa_penaltis` por uma de placar fixo e registra as chamadas."""
+    chamadas = []
+
+    def falsa(time_a, time_b, interativo=False):
+        chamadas.append((time_a, time_b, interativo))
+        return (time_a if pen_a > pen_b else time_b), pen_a, pen_b
+
+    monkeypatch.setattr(campeonato, "disputa_penaltis", falsa)
+    return chamadas
+
+
+def test_eh_fase_final_so_com_dois_times():
+    assert eh_fase_final(_times("A", "B"))
+    assert not eh_fase_final(_times("A", "B", "C"))
+    assert not eh_fase_final(_times("A", "B", "C", "D"))
+
+
+@pytest.mark.parametrize(("valor", "esperado"), [(0.1, ("X", "Y")), (0.9, ("Y", "X"))])
+def test_decidir_mando_fora_da_final_sorteia_as_duas_ordens(valor, esperado):
+    time_x, time_y = Equipe("X", id=1), Equipe("Y", id=2)
+
+    time_a, time_b = decidir_mando(time_x, time_y, False, [], rng=_RngFixo(valor))
+
+    assert (str(time_a), str(time_b)) == esperado
+
+
+def test_decidir_mando_fora_da_final_ignora_campanha():
+    """Mesmo com campanha muito melhor de Y, fora da final vale o sorteio."""
+    time_x, time_y = Equipe("X", id=1), Equipe("Y", id=2)
+    fases = [_fase_com_jogos("Semi", [(2, 9, [[2, 9, 5, 0], [9, 2, 0, 5]])])]
+
+    time_a, time_b = decidir_mando(time_x, time_y, False, fases, rng=_RngFixo(0.1))
+
+    assert time_a is time_x and time_b is time_y
+
+
+def test_decidir_mando_com_rng_real_produz_as_duas_ordens():
+    time_x, time_y = Equipe("X", id=1), Equipe("Y", id=2)
+    rng = random.Random(7)
+
+    mandantes_da_ida = {decidir_mando(time_x, time_y, False, [], rng=rng)[0].id for _ in range(50)}
+
+    assert mandantes_da_ida == {1, 2}
+
+
+def test_decidir_mando_final_melhor_campanha_manda_a_volta():
+    time_x, time_y = Equipe("X", id=1), Equipe("Y", id=2)
+    # X: vitória + empate = 4 pontos; Y: 2 vitórias = 6 pontos.
+    fases = [_fase_com_jogos("Semi", [
+        (1, 3, [[1, 3, 1, 0], [3, 1, 2, 2]]),
+        (2, 4, [[2, 4, 1, 0], [4, 2, 0, 1]]),
+    ])]
+    rng = _RngFixo(0.1)
+
+    assert decidir_mando(time_x, time_y, True, fases, rng=rng) == (time_x, time_y)
+    assert decidir_mando(time_y, time_x, True, fases, rng=rng) == (time_x, time_y)
+    assert rng.chamadas == 0
+
+
+def test_decidir_mando_final_desempata_pelo_saldo():
+    time_x, time_y = Equipe("X", id=1), Equipe("Y", id=2)
+    # Os dois com 6 pontos; X com saldo +5, Y com +2.
+    fases = [_fase_com_jogos("Semi", [
+        (1, 3, [[1, 3, 3, 0], [3, 1, 0, 2]]),
+        (2, 4, [[2, 4, 1, 0], [4, 2, 0, 1]]),
+    ])]
+
+    assert decidir_mando(time_x, time_y, True, fases, rng=_RngFixo(0.1)) == (time_y, time_x)
+
+
+def test_decidir_mando_final_desempata_pelos_gols_marcados():
+    time_x, time_y = Equipe("X", id=1), Equipe("Y", id=2)
+    # Os dois com 6 pontos e saldo +2; Y marcou 6 gols, X marcou 2.
+    fases = [_fase_com_jogos("Semi", [
+        (1, 3, [[1, 3, 1, 0], [3, 1, 0, 1]]),
+        (2, 4, [[2, 4, 3, 2], [4, 2, 2, 3]]),
+    ])]
+
+    assert decidir_mando(time_x, time_y, True, fases, rng=_RngFixo(0.1)) == (time_x, time_y)
+
+
+@pytest.mark.parametrize(("valor", "esperado"), [(0.1, (1, 2)), (0.9, (2, 1))])
+def test_decidir_mando_final_empatada_em_tudo_vai_para_o_sorteio(valor, esperado):
+    time_x, time_y = Equipe("X", id=1), Equipe("Y", id=2)
+    fases = [_fase_com_jogos("Semi", [
+        (1, 3, [[1, 3, 1, 0], [3, 1, 1, 1]]),
+        (2, 4, [[2, 4, 1, 0], [4, 2, 1, 1]]),
+    ])]
+
+    time_a, time_b = decidir_mando(time_x, time_y, True, fases, rng=_RngFixo(valor))
+
+    assert (time_a.id, time_b.id) == esperado
+
+
+def test_decidir_mando_final_sem_pontos_sorteia():
+    """Nenhuma fase (`None`) ou só fases antigas: ninguém tem pontos."""
+    time_x, time_y = Equipe("X", id=1), Equipe("Y", id=2)
+    antiga = {"nome_fase": "Semi", "confrontos": [[1, 3, 1, 4, 3]]}
+
+    assert decidir_mando(time_x, time_y, True, None, rng=_RngFixo(0.9)) == (time_y, time_x)
+    assert decidir_mando(time_x, time_y, True, [antiga], rng=_RngFixo(0.1)) == (time_x, time_y)
+
+
+def test_agregado_soma_do_ponto_de_vista_de_time_a():
+    time_a, time_b = Equipe("A", id=1), Equipe("B", id=2)
+
+    agregado = agregado_do_confronto(Partida(time_a, time_b, 2, 1), Partida(time_b, time_a, 3, 1))
+
+    assert agregado == (3, 4)
+
+
+def test_simular_confronto_ida_em_casa_de_a_e_volta_em_casa_de_b(monkeypatch):
+    time_a, time_b = Equipe("A", id=1), Equipe("B", id=2)
+    pesos = Pesos(forca=7)
+    rng = random.Random(1)
+    chamadas = _roteirizar_partidas(monkeypatch, [(2, 0), (1, 1)])
+    penaltis = _roteirizar_penaltis(monkeypatch, 5, 4)
+
+    a, b, vencedor, gols_a, gols_b, detalhe = simular_confronto(time_a, time_b, pesos, rng)
+
+    assert chamadas == [(time_a, time_b, pesos, rng), (time_b, time_a, pesos, rng)]
+    assert penaltis == []
+    assert (a, b, vencedor, gols_a, gols_b) == (time_a, time_b, time_a, 3, 1)
+    assert detalhe["penaltis"] is None
+    assert [(p.gols_mandante, p.gols_visitante) for p in detalhe["jogos"]] == [(2, 0), (1, 1)]
+
+
+def test_simular_confronto_volta_virando_o_agregado(monkeypatch):
+    time_a, time_b = Equipe("A", id=1), Equipe("B", id=2)
+    _roteirizar_partidas(monkeypatch, [(1, 0), (3, 1)])
+    _roteirizar_penaltis(monkeypatch, 5, 4)
+
+    _, _, vencedor, gols_a, gols_b, detalhe = simular_confronto(time_a, time_b, Pesos())
+
+    assert vencedor is time_b
+    assert (gols_a, gols_b) == (2, 3)
+    assert detalhe["penaltis"] is None
+
+
+def test_gol_fora_nao_decide_vai_para_os_penaltis(monkeypatch):
+    """Ida 2x1 (A em casa) e volta 1x0 (B em casa): agregado 2x2 — B fez o
+    gol fora, mas isso não desempata; decide nos pênaltis."""
+    time_a, time_b = Equipe("A", id=1), Equipe("B", id=2)
+    _roteirizar_partidas(monkeypatch, [(2, 1), (1, 0)])
+    penaltis = _roteirizar_penaltis(monkeypatch, 4, 3)
+
+    _, _, vencedor, gols_a, gols_b, detalhe = simular_confronto(time_a, time_b, Pesos())
+
+    assert penaltis == [(time_a, time_b, False)]
+    assert (gols_a, gols_b) == (2, 2)
+    assert detalhe["penaltis"] == (4, 3)
+    assert vencedor is time_a
+
+
+def test_vencedor_dos_penaltis_e_o_vencedor_do_confronto(monkeypatch):
+    time_a, time_b = Equipe("A", id=1), Equipe("B", id=2)
+    _roteirizar_partidas(monkeypatch, [(0, 0), (0, 0)])
+    _roteirizar_penaltis(monkeypatch, 2, 4)
+
+    _, _, vencedor, _, _, detalhe = simular_confronto(time_a, time_b, Pesos())
+
+    assert vencedor is time_b
+    assert detalhe["penaltis"] == (2, 4)
+
+
+def test_simular_confronto_real_respeita_agregado_e_penaltis():
+    """Sem mocks: agregado = soma dos jogos, empate sempre vai para os
+    pênaltis e o vencedor bate com o desempate."""
+    random.seed(23)
+    rng = random.Random(23)
+    time_a, time_b = Equipe("A", id=1), Equipe("B", id=2)
+    empates = 0
+    for _ in range(300):
+        a, b, vencedor, gols_a, gols_b, detalhe = simular_confronto(time_a, time_b, Pesos(), rng)
+        ida, volta = detalhe["jogos"]
+        assert (ida.mandante, ida.visitante) == (a, b)
+        assert (volta.mandante, volta.visitante) == (b, a)
+        assert (gols_a, gols_b) == agregado_do_confronto(ida, volta)
+        if gols_a == gols_b:
+            empates += 1
+            pen_a, pen_b = detalhe["penaltis"]
+            assert pen_a != pen_b
+            assert vencedor is (a if pen_a > pen_b else b)
+        else:
+            assert detalhe["penaltis"] is None
+            assert vencedor is (a if gols_a > gols_b else b)
+    assert empates > 0
+
+
+def test_simular_confronto_nao_registra_vitoria(monkeypatch):
+    time_a, time_b = Equipe("A", id=1), Equipe("B", id=2)
+    _roteirizar_partidas(monkeypatch, [(3, 0), (0, 0)])
+    antes = [(t.financas, t.fas) for t in (time_a, time_b)]
+
+    simular_confronto(time_a, time_b, Pesos())
+
+    assert [(t.financas, t.fas) for t in (time_a, time_b)] == antes
+
+
+def test_confronto_ida_e_volta_valida_os_penaltis():
+    time_a, time_b = Equipe("A", id=1), Equipe("B", id=2)
+    empate = (Partida(time_a, time_b, 1, 0), Partida(time_b, time_a, 1, 0))
+    decidido = (Partida(time_a, time_b, 2, 0), Partida(time_b, time_a, 1, 0))
+
+    with pytest.raises(ValueError):
+        confronto_ida_e_volta(time_a, time_b, *empate)
+    with pytest.raises(ValueError):
+        confronto_ida_e_volta(time_a, time_b, *empate, penaltis=(3, 3))
+    with pytest.raises(ValueError):
+        confronto_ida_e_volta(time_a, time_b, *decidido, penaltis=(3, 2))
+    assert confronto_ida_e_volta(time_a, time_b, *empate, penaltis=[3, 5])[2] is time_b
+
+
+def test_registro_da_fase_com_tuplas_de_6_gera_detalhes_alinhados():
+    a, b, c, d = _times("A", "B", "C", "D")
+    sem_penaltis = confronto_ida_e_volta(a, b, Partida(a, b, 2, 0), Partida(b, a, 1, 1))
+    com_penaltis = confronto_ida_e_volta(
+        c, d, Partida(c, d, 1, 0), Partida(d, c, 1, 0), penaltis=(3, 4)
+    )
+
+    registro = registro_da_fase("Semifinal - Copa", [sem_penaltis, com_penaltis])
+
+    assert registro == {
+        "nome_fase": "Semifinal - Copa",
+        "confrontos": [[1, 2, 1, 3, 1], [3, 4, 4, 1, 1]],
+        "detalhes": [
+            {"jogos": [[1, 2, 2, 0], [2, 1, 1, 1]], "penaltis": None},
+            {"jogos": [[3, 4, 1, 0], [4, 3, 1, 0]], "penaltis": [3, 4]},
+        ],
+    }
+    assert json.loads(json.dumps(registro)) == registro
+
+
+def test_registro_da_fase_com_tuplas_de_5_continua_sem_detalhes():
+    a, b = _times("A", "B")
+
+    registro = registro_da_fase("Final", [(a, b, a, 4, 3)])
+
+    assert registro == {"nome_fase": "Final", "confrontos": [[1, 2, 1, 4, 3]]}
+
+
+def test_registro_da_fase_nao_mistura_formatos():
+    a, b, c, d = _times("A", "B", "C", "D")
+    novo = confronto_ida_e_volta(a, b, Partida(a, b, 1, 0), Partida(b, a, 0, 0))
+
+    with pytest.raises(ValueError):
+        registro_da_fase("Semi", [novo, (c, d, c, 4, 3)])
+
+
+def test_exibir_rodada_ida_e_volta(capsys):
+    a, b, c, d = _times("A", "B", "C", "D")
+    com_penaltis = confronto_ida_e_volta(
+        a, b, Partida(a, b, 2, 1), Partida(b, a, 1, 0), penaltis=(4, 3)
+    )
+    sem_penaltis = confronto_ida_e_volta(c, d, Partida(c, d, 0, 1), Partida(d, c, 0, 2))
+
+    exibir_rodada("Semifinal", [com_penaltis, sem_penaltis])
+
+    linhas = capsys.readouterr().out.strip().splitlines()
+    assert linhas[1] == "A 2x1 | 0x1 B (agregado 2x2, pên. 4x3) -> A"
+    assert linhas[2] == "C 0x1 | 2x0 D (agregado 2x1) -> C"
+
+
+def test_exibir_rodada_continua_aceitando_tuplas_de_5(capsys):
+    a, b = _times("A", "B")
+
+    exibir_rodada("Final", [(a, b, b, 3, 5)])
+
+    assert "A 3 x 5 B -> B" in capsys.readouterr().out
+
+
+def _fase_dos_bots(classificados, escolhido):
+    """Simula os bots como a web/terminal farão (simular_confronto +
+    registrar_*), deixando o par do jogador pendente."""
+    copia = list(classificados)
+    bye = campeonato._separar_bye(copia)
+    resolvidos, proximos, pendente = [], [], None
+    for i in range(0, len(copia), 2):
+        time_a, time_b = copia[i], copia[i + 1]
+        if escolhido in (time_a, time_b):
+            pendente = (time_a, time_b)
+            continue
+        confronto = simular_confronto(time_a, time_b, Pesos())
+        vencedor = confronto[2]
+        perdedor = time_b if vencedor is time_a else time_a
+        vencedor.registrar_vitoria()
+        perdedor.registrar_eliminacao()
+        resolvidos.append(confronto)
+        proximos.append(vencedor)
+    if bye is not None:
+        proximos.append(bye)
+    return resolvidos, pendente, proximos
+
+
+@pytest.mark.parametrize("total", [2, 5, 8])
+@pytest.mark.parametrize("com_volta", [False, True])
+def test_retomar_fase_parcial_desfaz_montar_fase_parcial(monkeypatch, total, com_volta):
+    random.seed(total)
+    classificados = _times(*[f"T{i}" for i in range(1, total + 1)])
+    resolvidos, pendente, proximos = _fase_dos_bots(classificados, classificados[0])
+    time_a, time_b = pendente
+    partidas = [Partida(time_a, time_b, 1, 0, [(10, "mandante")])]
+    if com_volta:
+        partidas.append(Partida(time_b, time_a, 1, 0, [(80, "mandante")]))
+
+    fase_parcial = montar_fase_parcial("Fase X", resolvidos, pendente, partidas)
+
+    assert json.loads(json.dumps(fase_parcial)) == fase_parcial
+    assert fase_parcial["pendente"] == {
+        "id_a": time_a.id,
+        "id_b": time_b.id,
+        "ida": [1, 0],
+        "volta": [0, 1] if com_volta else None,
+    }
+
+    monkeypatch.setattr(Equipe, "registrar_vitoria", lambda self: pytest.fail("registrou vitória"))
+    monkeypatch.setattr(Equipe, "registrar_eliminacao", lambda self: pytest.fail("registrou eliminação"))
+    monkeypatch.setattr(campeonato, "simular_partida", lambda *a, **k: pytest.fail("simulou partida"))
+    monkeypatch.setattr(campeonato, "disputa_penaltis", lambda *a, **k: pytest.fail("bateu pênaltis"))
+
+    nome, retomados, pendente_retomado, proximos_retomados, partidas_retomadas = (
+        retomar_fase_parcial(classificados, fase_parcial)
+    )
+
+    assert nome == "Fase X"
+    assert registro_da_fase(nome, retomados) == registro_da_fase(nome, resolvidos)
+    for original, retomado in zip(resolvidos, retomados):
+        assert all(x is y for x, y in zip(original[:3], retomado[:3]))
+        for jogo_original, jogo_retomado in zip(original[5]["jogos"], retomado[5]["jogos"]):
+            assert jogo_retomado.mandante is jogo_original.mandante
+            assert jogo_retomado.visitante is jogo_original.visitante
+            assert jogo_retomado.gols == []
+    assert pendente_retomado[0] is time_a and pendente_retomado[1] is time_b
+    assert len(proximos_retomados) == len(proximos)
+    assert all(x is y for x, y in zip(proximos_retomados, proximos))
+    placares = [(p.mandante, p.visitante, p.gols_mandante, p.gols_visitante) for p in partidas]
+    assert [
+        (p.mandante, p.visitante, p.gols_mandante, p.gols_visitante) for p in partidas_retomadas
+    ] == placares
+    assert all(p.mandante is q.mandante for p, q in zip(partidas_retomadas, partidas))
+
+
+def test_retomar_fase_parcial_poe_o_bye_no_fim_dos_proximos():
+    a, b, c = _times("A", "B", "C")
+    fase_parcial = montar_fase_parcial("Final", [], (a, b), [Partida(a, b, 0, 0)])
+
+    _, resolvidos, pendente, proximos, _ = retomar_fase_parcial([a, b, c], fase_parcial)
+
+    assert resolvidos == []
+    assert pendente[0] is a and pendente[1] is b
+    assert len(proximos) == 1 and proximos[0] is c
+
+
+def test_retomar_fase_parcial_nao_altera_os_argumentos():
+    a, b, c, d = _times("A", "B", "C", "D")
+    bot = confronto_ida_e_volta(c, d, Partida(c, d, 1, 0), Partida(d, c, 1, 0), penaltis=(5, 4))
+    fase_parcial = montar_fase_parcial("Semi", [bot], (a, b), [Partida(a, b, 2, 2)])
+    classificados = [a, b, c, d]
+    copia = json.loads(json.dumps(fase_parcial))
+
+    _, resolvidos, _, _, _ = retomar_fase_parcial(classificados, fase_parcial)
+
+    assert fase_parcial == copia
+    assert classificados == [a, b, c, d]
+    assert resolvidos[0][5]["penaltis"] == (5, 4)
+
+
+def test_retomar_fase_parcial_id_desconhecido_levanta_value_error():
+    a, b, c, d = _times("A", "B", "C", "D")
+    fase_parcial = montar_fase_parcial("Semi", [], (a, b), [Partida(a, b, 0, 0)])
+
+    with pytest.raises(ValueError):
+        retomar_fase_parcial([c, d], fase_parcial)
+
+
+def test_montar_fase_parcial_valida_partidas_e_mando():
+    a, b = _times("A", "B")
+
+    with pytest.raises(ValueError):
+        montar_fase_parcial("Final", [], (a, b), [])
+    with pytest.raises(ValueError):
+        montar_fase_parcial("Final", [], (a, b), [Partida(b, a, 0, 0)])
+    with pytest.raises(ValueError):
+        montar_fase_parcial("Final", [], (a, b), [Partida(a, b, 0, 0), Partida(a, b, 0, 0)])
+    with pytest.raises(ValueError):
+        montar_fase_parcial(
+            "Final", [], (a, b), [Partida(a, b, 0, 0), Partida(b, a, 0, 0), Partida(a, b, 0, 0)]
+        )
+
+
+def test_montar_fase_parcial_sem_bots_tem_listas_vazias():
+    a, b = _times("A", "B")
+
+    fase_parcial = montar_fase_parcial("Final", [], (a, b), [Partida(a, b, 3, 1)])
+
+    assert fase_parcial["confrontos"] == []
+    assert fase_parcial["detalhes"] == []
+
+
+@pytest.mark.parametrize("com_volta", [False, True])
+def test_fase_parcial_ida_e_volta_real_pelo_banco(monkeypatch, com_volta):
+    """montar_fase_parcial -> gravar_fase_parcial -> ler_fase_parcial ->
+    retomar_fase_parcial num banco em memória: o formato de campeonato.py
+    é o mesmo do repositório (T20), com bye, bot nos pênaltis e bot no
+    agregado."""
+    from dados.conexao import abrir
+    from dados.migrar import migrar
+    from dados.repositorios.fase_parcial import gravar_fase_parcial, ler_fase_parcial
+
+    a, b, c, d, e, f, g = _times("A", "B", "C", "D", "E", "F", "G")
+    classificados = [a, b, c, d, e, f, g]  # 7 times: G é o bye
+    bot_penaltis = confronto_ida_e_volta(
+        c, d, Partida(c, d, 2, 1), Partida(d, c, 1, 0), penaltis=(4, 3)
+    )
+    bot_agregado = confronto_ida_e_volta(
+        e, f, Partida(e, f, 0, 1), Partida(f, e, 0, 3)
+    )
+    resolvidos = [bot_penaltis, bot_agregado]
+    partidas = [Partida(a, b, 2, 0)]
+    if com_volta:
+        partidas.append(Partida(b, a, 2, 0))
+
+    fase_parcial = montar_fase_parcial("Quartas", resolvidos, (a, b), partidas)
+
+    with abrir(":memory:") as conn:
+        migrar(conn)
+        with conn:
+            gravar_fase_parcial(conn, fase_parcial)
+        lida = ler_fase_parcial(conn)
+
+    assert lida == fase_parcial
+
+    monkeypatch.setattr(Equipe, "registrar_vitoria", lambda self: pytest.fail("registrou vitória"))
+    monkeypatch.setattr(Equipe, "registrar_eliminacao", lambda self: pytest.fail("registrou eliminação"))
+    nome, retomados, pendente, proximos, partidas_retomadas = retomar_fase_parcial(
+        classificados, lida
+    )
+
+    assert nome == "Quartas"
+    assert registro_da_fase(nome, retomados) == registro_da_fase(nome, resolvidos)
+    assert retomados[0][2] is c and retomados[0][5]["penaltis"] == (4, 3)
+    assert retomados[1][2] is e and retomados[1][3:5] == (3, 1)
+    assert retomados[1][5]["penaltis"] is None
+    assert pendente[0] is a and pendente[1] is b
+    assert [t.id for t in proximos] == [c.id, e.id, g.id]
+    assert all(x is y for x, y in zip(proximos, [c, e, g]))
+    assert [
+        (p.mandante.id, p.visitante.id, p.gols_mandante, p.gols_visitante)
+        for p in partidas_retomadas
+    ] == [(p.mandante.id, p.visitante.id, p.gols_mandante, p.gols_visitante) for p in partidas]
