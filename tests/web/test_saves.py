@@ -11,6 +11,7 @@ import persistencia
 import web.estado as estado
 import web.rotas.saves as saves_rotas
 from equipe import Equipe
+from partida import Pesos
 from web.main import app
 
 client = TestClient(app)
@@ -459,3 +460,40 @@ def test_t12_confirmacao_de_exclusao_em_card_de_erro():
     assert '<form method="post" action="http://testserver/saves/1_01_01_2026/excluir">' in texto
     assert '<button type="submit" class="botao botao-perigo">Confirmar exclusão</button>' in texto
     assert re.search(r'<a class="botao botao-secundario" href="[^"]*/saves">Cancelar</a>', texto)
+
+
+# --- E-023-T9: pesos da partida ao carregar -----------------------------------
+
+PESOS_DA_CARREIRA = Pesos(forca=8, financas=0, torcida=3, mando=10)
+
+
+def _criar_save_com_pesos(nome, classificados="padrao", pesos=PESOS_DA_CARREIRA):
+    time_escolhido = Equipe("Time A", id=901)
+    if classificados == "padrao":
+        classificados = [time_escolhido, Equipe("Time B", id=902)]
+    persistencia.salvar_jogo(nome, "Campeonato Teste", time_escolhido, 2026, classificados, pesos=pesos)
+
+
+def test_t9_carregar_save_no_meio_mantem_os_pesos():
+    _criar_save_com_pesos("1_01_01_2026")
+
+    client.post("/saves/1_01_01_2026/carregar", follow_redirects=False)
+
+    assert estado.obter_jogo().pesos == PESOS_DA_CARREIRA
+
+
+def test_t9_carregar_save_entre_temporadas_regrava_os_mesmos_pesos():
+    _criar_save_com_pesos("1_01_01_2026", classificados=None)
+
+    client.post("/saves/1_01_01_2026/carregar", follow_redirects=False)
+
+    assert estado.obter_jogo().pesos == PESOS_DA_CARREIRA
+    assert persistencia.carregar_jogo_salvo("1_01_01_2026")["pesos"] == PESOS_DA_CARREIRA
+
+
+def test_t9_carregar_save_sem_pesos_usa_o_padrao():
+    _criar_save("1_01_01_2026")
+
+    client.post("/saves/1_01_01_2026/carregar", follow_redirects=False)
+
+    assert estado.obter_jogo().pesos == Pesos()

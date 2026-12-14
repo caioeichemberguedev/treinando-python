@@ -23,12 +23,22 @@ from campeonato import montar_confrontos_fase, registro_da_fase, sortear_classif
 from penaltis import CANTOS, cobranca_time_a, cobranca_time_b, criar_disputa
 from equipe import Equipe
 from estatisticas import confronto_da_final
+from partida import PESO_MAXIMO, PESO_MINIMO, PESO_PADRAO, Pesos
 from persistencia import carregar_equipes, gerar_nome_save
 from web.estado import EstadoJogo, iniciar_jogo, obter_jogo, salvar_jogo_em_andamento
 from web.rotas.carreira import progresso_da_fase
 from web.templates_config import templates
 
 router = APIRouter(tags=["jogo"])
+
+CAMPOS_DE_PESO = (
+    ("peso_forca", "forca", "Força", "Diferença de força entre os dois times."),
+    ("peso_financas", "financas", "Finanças", "Bônus de qualidade para o time mais rico."),
+    ("peso_torcida", "torcida", "Torcida", "A torcida empurra só o time da casa."),
+    ("peso_mando", "mando", "Mando de campo", "Vantagem de jogar em casa."),
+)
+"""Pesos da partida no formulário do novo jogo (E-023): (nome do campo,
+campo de `partida.Pesos`, rótulo, ajuda curta)."""
 
 
 @router.get("/novo-jogo")
@@ -54,16 +64,92 @@ def escolher_campeonato(request: Request, campeonato: Annotated[str, Form()]):
     if times is None:
         raise HTTPException(status_code=404, detail="Campeonato não encontrado.")
 
-    return templates.TemplateResponse(request, "escolher_time.html", {"campeonato": campeonato, "times": times})
+    return templates.TemplateResponse(request, "escolher_time.html", _contexto_escolher_time(campeonato, times))
+
+
+def _contexto_escolher_time(campeonato, times, erros=None, valores=None, id_escolhido=None):
+    """Contexto de `escolher_time.html`. `campos_peso` traz, para cada peso,
+    o nome do campo, o rótulo, a ajuda, o valor a exibir (o digitado sem
+    espaços, quando a tela volta com erro; em branco ou só espaços, o
+    padrão) e `invalido` (marca `aria-invalid` no input). `id_escolhido`
+    marca o time de novo."""
+    valores = valores or {}
+    campos_peso = []
+    for nome_campo, _campo_pesos, rotulo, ajuda in CAMPOS_DE_PESO:
+        texto = _texto_do_peso(valores.get(nome_campo))
+        campos_peso.append({
+            "nome": nome_campo,
+            "rotulo": rotulo,
+            "ajuda": ajuda,
+            "valor": texto or PESO_PADRAO,
+            "invalido": _ler_peso(texto) is None,
+        })
+    return {
+        "campeonato": campeonato,
+        "times": times,
+        "erros": erros or [],
+        "campos_peso": campos_peso,
+        "peso_minimo": PESO_MINIMO,
+        "peso_maximo": PESO_MAXIMO,
+        "peso_padrao": PESO_PADRAO,
+        "id_escolhido": id_escolhido,
+    }
+
+
+def _texto_do_peso(valor: str | None) -> str:
+    """Texto do campo de peso sem espaços nas pontas (`None` vira "")."""
+    return (valor or "").strip()
+
+
+def _ler_peso(texto: str) -> int | None:
+    """Converte o texto (já sem espaços) de um peso: em branco vale
+    `PESO_PADRAO`; dígitos ASCII entre `PESO_MINIMO` e `PESO_MAXIMO` viram
+    `int` ("²" passaria em `isdecimal()` sem ASCII, mas `int()` não
+    converte); qualquer outra coisa é inválida (`None`)."""
+    if not texto:
+        return PESO_PADRAO
+    if texto.isascii() and texto.isdecimal() and PESO_MINIMO <= int(texto) <= PESO_MAXIMO:
+        return int(texto)
+    return None
+
+
+def _pesos_do_formulario(valores: dict[str, str | None]) -> tuple[Pesos | None, list[str]]:
+    """Lê os 4 pesos digitados (`valores` = nome do campo → texto, ou `None`
+    se o campo não veio no POST) e devolve `(Pesos, [])` ou `(None, erros)`.
+
+    Campo ausente ou em branco vale o padrão (`PESO_PADRAO`), para posts
+    sem os campos continuarem válidos (regra de cada campo em `_ler_peso`).
+    """
+    escolhidos = {}
+    erros = []
+    for nome_campo, campo_pesos, rotulo, _ajuda in CAMPOS_DE_PESO:
+        peso = _ler_peso(_texto_do_peso(valores.get(nome_campo)))
+        if peso is None:
+            erros.append(f"{rotulo}: digite um número inteiro entre {PESO_MINIMO} e {PESO_MAXIMO}.")
+        else:
+            escolhidos[campo_pesos] = peso
+    if erros:
+        return None, erros
+    return Pesos(**escolhidos), []
 
 
 @router.post("/novo-jogo/time")
-def escolher_time(campeonato: Annotated[str, Form()], time: Annotated[int, Form()]):
-    """Recebe o time escolhido (pelo `id`, não pelo nome), inicializa o jogo
-    em memória (temporada 2026, classificados embaralhados), cria o save da
-    carreira (`gerar_nome_save()`, como o `menu.novo_jogo`) e segue pra fase
-    atual. Id fora do campeonato → 404; valor não numérico → 422 (validação
-    do próprio FastAPI).
+def escolher_time(
+    request: Request,
+    campeonato: Annotated[str, Form()],
+    time: Annotated[int, Form()],
+    peso_forca: Annotated[str | None, Form()] = None,
+    peso_financas: Annotated[str | None, Form()] = None,
+    peso_torcida: Annotated[str | None, Form()] = None,
+    peso_mando: Annotated[str | None, Form()] = None,
+):
+    """Recebe o time escolhido (pelo `id`, não pelo nome) e os pesos da
+    partida (E-023, opcionais, padrão 5), inicializa o jogo em memória
+    (temporada 2026, classificados embaralhados), cria o save da carreira
+    (`gerar_nome_save()`, como o `menu.novo_jogo`) e segue pra fase atual.
+    Id fora do campeonato → 404; valor não numérico no time → 422
+    (validação do próprio FastAPI); peso fora de 0..10 → a mesma tela com
+    `.erros` e status 400, sem criar jogo nem save.
     """
     equipes = carregar_equipes()
     times = equipes.get(campeonato)
@@ -74,9 +160,26 @@ def escolher_time(campeonato: Annotated[str, Form()], time: Annotated[int, Form(
     if time_escolhido is None:
         raise HTTPException(status_code=404, detail="Time não encontrado nesse campeonato.")
 
+    valores = {
+        "peso_forca": peso_forca,
+        "peso_financas": peso_financas,
+        "peso_torcida": peso_torcida,
+        "peso_mando": peso_mando,
+    }
+    pesos, erros = _pesos_do_formulario(valores)
+    if erros:
+        contexto = _contexto_escolher_time(campeonato, times, erros, valores, time)
+        return templates.TemplateResponse(request, "escolher_time.html", contexto, status_code=400)
+
     classificados = sortear_classificados(times)
     jogo = iniciar_jogo(
-        campeonato, time_escolhido, 2026, classificados, times_do_campeonato=times, nome_save=gerar_nome_save()
+        campeonato,
+        time_escolhido,
+        2026,
+        classificados,
+        times_do_campeonato=times,
+        nome_save=gerar_nome_save(),
+        pesos=pesos,
     )
     salvar_jogo_em_andamento(jogo, jogo.temporada, jogo.classificados)
 

@@ -1485,6 +1485,27 @@ p.erros {
     flex: 1;
 }
 
+/* Pesos da partida (E-023-T9): card abaixo da grade de times no novo jogo */
+.pesos-partida {
+    margin-top: calc(var(--espacamento) * 1.5);
+}
+
+/* A ajuda do campo fica colada no input (o .grupo-campos .ajuda vale só
+   para a ajuda geral do fieldset) */
+.pesos-partida .campo .ajuda {
+    margin: 0;
+}
+
+/* Como no .opcoes-padrao: o espaço final vem da margem do .grupo-campos */
+.pesos-partida .campo:last-child {
+    margin-bottom: 0;
+}
+
+/* Campo com valor inválido (o template marca aria-invalid="true") */
+.campo input[aria-invalid="true"] {
+    border-color: var(--cor-erro);
+}
+
 .cores-grade {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1,4 +1,5 @@
 import json
+import os
 import random
 import re
 
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 import catalogo
 import persistencia
 import web.estado as estado
+from partida import Pesos
 from web.main import app
 
 client = TestClient(app)
@@ -983,7 +985,10 @@ def test_t11_borda_ids_aria_do_card_existem_para_cada_time():
     texto = client.post("/novo-jogo", data={"campeonato": "Copa Teste"}).text
 
     referencias = re.findall(r'aria-(?:labelledby|describedby)="([^"]+)"', texto)
-    assert len(referencias) == 8
+    # 2 por card de time (4 times) + 1 ajuda por campo de peso (E-023-T9).
+    assert len([ref for ref in referencias if ref.startswith("time-")]) == 8
+    assert len([ref for ref in referencias if ref.startswith("ajuda-peso_")]) == 4
+    assert len(referencias) == 12
     for ref in referencias:
         assert texto.count(f'id="{ref}"') == 1
 
@@ -1287,3 +1292,146 @@ def test_t10_campeao_tem_seguir_primario_e_voltar_secundario():
     assert '<button type="submit" class="botao">Seguir</button>' in texto
     assert re.search(r'<a class="botao botao-secundario" href="[^"]*/">Voltar ao início</a>', texto)
     assert 'class="acoes-centro"' in texto
+
+
+# --- E-023-T9: pesos da partida no novo jogo ----------------------------------
+
+PESOS_ESCOLHIDOS = {"peso_forca": "8", "peso_financas": "0", "peso_torcida": "3", "peso_mando": "10"}
+
+
+def _saves_no_disco():
+    pasta = persistencia.DIR_SAVES
+    return sorted(os.listdir(pasta)) if os.path.isdir(pasta) else []
+
+
+def test_t9_novo_jogo_sem_os_campos_de_peso_grava_o_padrao():
+    resposta = client.post(
+        "/novo-jogo/time", data={"campeonato": "Campeonato Teste", "time": "901"}, follow_redirects=False
+    )
+
+    assert resposta.status_code == 303
+    jogo = estado.obter_jogo()
+    assert jogo.pesos == Pesos()
+    assert persistencia.carregar_jogo_salvo(jogo.nome_save)["pesos"] == Pesos(5, 5, 5, 5)
+
+
+def test_t9_novo_jogo_com_os_campos_de_peso_grava_os_valores_escolhidos():
+    resposta = client.post(
+        "/novo-jogo/time",
+        data={"campeonato": "Campeonato Teste", "time": "901", **PESOS_ESCOLHIDOS},
+        follow_redirects=False,
+    )
+
+    assert resposta.status_code == 303
+    esperado = Pesos(forca=8, financas=0, torcida=3, mando=10)
+    jogo = estado.obter_jogo()
+    assert jogo.pesos == esperado
+    assert persistencia.carregar_jogo_salvo(jogo.nome_save)["pesos"] == esperado
+
+
+def test_t9_campo_de_peso_em_branco_vale_o_padrao():
+    dados = {"campeonato": "Campeonato Teste", "time": "901", **PESOS_ESCOLHIDOS, "peso_torcida": "  "}
+
+    client.post("/novo-jogo/time", data=dados, follow_redirects=False)
+
+    assert estado.obter_jogo().pesos == Pesos(forca=8, financas=0, torcida=5, mando=10)
+
+
+@pytest.mark.parametrize("valor", ["11", "-1", "abc", "2.5", "²", "100"])
+def test_t9_peso_invalido_da_400_com_mensagem_e_sem_criar_save(valor):
+    dados = {"campeonato": "Campeonato Teste", "time": "902", **PESOS_ESCOLHIDOS, "peso_mando": valor}
+
+    resposta = client.post("/novo-jogo/time", data=dados, follow_redirects=False)
+
+    assert resposta.status_code == 400
+    assert '<ul class="erros" role="alert">' in resposta.text
+    assert "Mando de campo: digite um número inteiro entre 0 e 10." in resposta.text
+    assert estado.obter_jogo() is None
+    assert _saves_no_disco() == []
+
+
+def test_t9_tela_com_erro_mantem_o_time_e_os_valores_digitados():
+    dados = {"campeonato": "Campeonato Teste", "time": "902", **PESOS_ESCOLHIDOS, "peso_forca": "11"}
+
+    texto = client.post("/novo-jogo/time", data=dados).text
+
+    assert re.search(r'<input type="radio" name="time" value="902" required checked', texto)
+    assert not re.search(r'value="901" required checked', texto)
+    assert re.search(r'name="peso_forca"[^>]*value="11"', texto)
+    assert re.search(r'name="peso_mando"[^>]*value="10"', texto)
+    assert "Força: digite um número inteiro entre 0 e 10." in texto
+    assert "Mando de campo:" not in texto
+
+
+def test_t9_varios_pesos_invalidos_mostram_um_erro_por_campo():
+    dados = {"campeonato": "Campeonato Teste", "time": "901",
+             "peso_forca": "11", "peso_financas": "x", "peso_torcida": "5", "peso_mando": "5"}
+
+    texto = client.post("/novo-jogo/time", data=dados).text
+
+    assert texto.count("digite um número inteiro entre 0 e 10.") == 2
+
+
+def test_t9_erros_ficam_dentro_do_card_dos_pesos_antes_do_fieldset():
+    dados = {"campeonato": "Campeonato Teste", "time": "901", **PESOS_ESCOLHIDOS, "peso_forca": "11"}
+
+    texto = client.post("/novo-jogo/time", data=dados).text
+
+    card = re.search(
+        r'<div class="card card-estreito pesos-partida card-erro">\s*<ul class="erros" role="alert">.*?</ul>\s*'
+        r'<fieldset class="grupo-campos">',
+        texto,
+        re.DOTALL,
+    )
+    assert card
+    assert "Força: digite um número inteiro entre 0 e 10." in card.group(0)
+    assert texto.count('<ul class="erros"') == 1
+    assert "<section" not in texto.split('<form method="post"')[1]
+
+
+def test_t9_so_o_peso_invalido_recebe_aria_invalid():
+    dados = {"campeonato": "Campeonato Teste", "time": "901",
+             "peso_forca": "11", "peso_financas": "x", "peso_torcida": "5", "peso_mando": "  "}
+
+    texto = client.post("/novo-jogo/time", data=dados).text
+
+    for nome, invalido in [("peso_forca", True), ("peso_financas", True), ("peso_torcida", False),
+                           ("peso_mando", False)]:
+        campo = re.search(rf'<input type="number" id="campo-{nome}"[^>]*>', texto).group(0)
+        assert ('aria-invalid="true"' in campo) is invalido, nome
+    assert texto.count("aria-invalid") == 2
+
+
+def test_t9_campo_so_com_espacos_volta_com_o_padrao_na_tela_de_erro():
+    dados = {"campeonato": "Campeonato Teste", "time": "901", **PESOS_ESCOLHIDOS,
+             "peso_forca": "11", "peso_torcida": "   "}
+
+    texto = client.post("/novo-jogo/time", data=dados).text
+
+    assert re.search(r'name="peso_torcida"[^>]*value="5"', texto)
+    assert 'value="   "' not in texto
+
+
+def test_t9_valor_digitado_com_espacos_volta_sem_os_espacos():
+    dados = {"campeonato": "Campeonato Teste", "time": "901", **PESOS_ESCOLHIDOS, "peso_forca": " 11 "}
+
+    texto = client.post("/novo-jogo/time", data=dados).text
+
+    assert re.search(r'name="peso_forca"[^>]*value="11"', texto)
+
+
+def test_t9_formulario_do_novo_jogo_tem_os_quatro_campos_de_peso():
+    texto = client.post("/novo-jogo", data={"campeonato": "Campeonato Teste"}).text
+
+    for nome in PESOS_ESCOLHIDOS:
+        campo = re.search(rf'<input type="number" id="campo-{nome}" name="{nome}"[^>]*>', texto)
+        assert campo, nome
+        assert 'min="0"' in campo.group(0)
+        assert 'max="10"' in campo.group(0)
+        assert 'value="5"' in campo.group(0)
+        assert f'<label for="campo-{nome}">' in texto
+    assert texto.count('<div class="campo">') == 4
+    assert "<legend>Pesos da partida</legend>" in texto
+    assert '<ul class="erros"' not in texto
+    assert "aria-invalid" not in texto
+    assert '<div class="card card-estreito pesos-partida">' in texto

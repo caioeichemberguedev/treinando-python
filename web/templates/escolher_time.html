@@ -15,7 +15,7 @@
             <li>
                 <label class="opcao opcao-card">
                     <span class="opcao-topo">
-                        <input type="radio" name="time" value="{{ time.id }}" required
+                        <input type="radio" name="time" value="{{ time.id }}" required{% if time.id == id_escolhido %} checked{% endif %}
                                aria-labelledby="time-{{ time.id }}-nome" aria-describedby="time-{{ time.id }}-metricas">
                         <span class="time opcao-titulo" id="time-{{ time.id }}-nome">{{ escudo(time, 40) }}{{ nome_time(time) }}</span>
                     </span>
@@ -29,6 +29,26 @@
             </li>
         {% endfor %}
         </ul>
+        <div class="card card-estreito pesos-partida{% if erros %} card-erro{% endif %}">
+            {% if erros %}
+                <ul class="erros" role="alert">
+                {% for erro in erros %}
+                    <li>{{ erro }}</li>
+                {% endfor %}
+                </ul>
+            {% endif %}
+            <fieldset class="grupo-campos">
+                <legend>Pesos da partida</legend>
+                <p class="ajuda">Quanto cada fator pesa no placar das partidas, de {{ peso_minimo }} (sem efeito) a {{ peso_maximo }} (efeito máximo). O padrão {{ peso_padrao }} é equilibrado.</p>
+                {% for campo in campos_peso %}
+                    <div class="campo">
+                        <label for="campo-{{ campo.nome }}">{{ campo.rotulo }}</label>
+                        <input type="number" id="campo-{{ campo.nome }}" name="{{ campo.nome }}" min="{{ peso_minimo }}" max="{{ peso_maximo }}" step="1" value="{{ campo.valor }}" aria-describedby="ajuda-{{ campo.nome }}"{% if campo.invalido %} aria-invalid="true"{% endif %}>
+                        <p class="ajuda" id="ajuda-{{ campo.nome }}">{{ campo.ajuda }}</p>
+                    </div>
+                {% endfor %}
+            </fieldset>
+        </div>
         <div class="acoes-centro">
             <button type="submit" class="botao">Começar carreira</button>
         </div>

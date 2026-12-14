@@ -12,12 +12,16 @@ Desde o E-015, se o arquivo da carreira estiver travado por outro programa
 (`persistencia.SaveTravado`), a gravação falha sem derrubar a rota: o
 retrato não gravado fica em `EstadoJogo.save_pendente`, todas as páginas
 mostram um aviso e `POST /carreira/salvar` tenta gravar de novo.
+
+Desde o E-023, o jogo também guarda os pesos do motor de partida da
+carreira (`EstadoJogo.pesos`), que vão para o save em toda gravação.
 """
 
 from dataclasses import dataclass, field
 
 import persistencia
 from equipe import Equipe
+from partida import Pesos
 
 
 @dataclass
@@ -81,6 +85,17 @@ class EstadoJogo:
     (`salvar_jogo_em_andamento(jogo, *jogo.save_pendente)`). `None` quando a última gravação deu certo (ou nenhuma
     falhou). Cada save é um retrato completo da carreira, então basta
     guardar o mais recente: se outra gravação falhar, ele é substituído.
+
+    `pesos` são os pesos do motor de partida da carreira (`partida.Pesos`,
+    E-023): escolhidos no novo jogo (padrão equilibrado) ou vindos do save
+    ao carregar, e gravados em toda chamada de `salvar_jogo_em_andamento`.
+
+    `ultimo_retrato` é o retrato `(temporada, classificados,
+    fases_da_temporada)` da última gravação que DEU CERTO — os mesmos
+    valores passados a `persistencia.salvar_jogo`, com cópias das listas.
+    Serve para regravar o mesmo retrato com outros pesos (tela de
+    configurações da carreira) sem montar um retrato inconsistente no meio
+    da fase. `None` enquanto nada foi gravado.
     """
 
     campeonato: str
@@ -95,6 +110,8 @@ class EstadoJogo:
     times_do_campeonato: list[Equipe] = field(default_factory=list)
     nome_save: str | None = None
     save_pendente: tuple | None = None
+    pesos: Pesos = field(default_factory=Pesos)
+    ultimo_retrato: tuple | None = None
 
 
 _jogo_atual: EstadoJogo | None = None
@@ -109,6 +126,7 @@ def iniciar_jogo(
     times_do_campeonato: list[Equipe] | None = None,
     nome_save: str | None = None,
     fases_da_temporada: list | None = None,
+    pesos: Pesos | None = None,
 ) -> EstadoJogo:
     """Cria um novo jogo em andamento, substituindo o anterior (se houver).
 
@@ -119,6 +137,7 @@ def iniciar_jogo(
     embora os objetos `Equipe` dentro de `times_do_campeonato` continuem
     sendo os mesmos (por identidade) que os de `classificados`, de propósito.
     `nome_save` amarra o jogo ao arquivo da carreira em `saves/`.
+    `pesos=None` usa os pesos padrão (`Pesos()`, equilibrado).
     """
     global _jogo_atual
     _jogo_atual = EstadoJogo(
@@ -130,6 +149,7 @@ def iniciar_jogo(
         fases_da_temporada=list(fases_da_temporada) if fases_da_temporada is not None else [],
         times_do_campeonato=list(times_do_campeonato) if times_do_campeonato is not None else [],
         nome_save=nome_save,
+        pesos=pesos if pesos is not None else Pesos(),
     )
     return _jogo_atual
 
@@ -159,7 +179,7 @@ def salvar_jogo_em_andamento(
     temporada, ou os classificados que avançam —, enquanto o `jogo` ainda
     guarda os da tela atual, igual ao terminal. `classificados=None` =
     temporada nova, ainda não sorteada. Campeonato, time escolhido e
-    histórico vêm do `jogo`.
+    histórico vêm do `jogo`, assim como os pesos (`jogo.pesos`, E-023).
 
     Fases da temporada em andamento (E-014): com `classificados=None`
     (temporada nova / campeão coroado) grava `[]`; nos demais casos grava
@@ -175,7 +195,8 @@ def salvar_jogo_em_andamento(
     `jogo.save_pendente` (com cópias das listas, para o retrato não mudar
     junto com a memória — as fases fechadas em si nunca mudam) e devolve
     `False` — o jogo segue em memória e a página mostra o aviso.
-    Gravou → limpa `jogo.save_pendente` e devolve `True`.
+    Gravou → limpa `jogo.save_pendente`, guarda o retrato gravado em
+    `jogo.ultimo_retrato` e devolve `True`.
     """
     if jogo.nome_save is None:
         return True
@@ -194,10 +215,17 @@ def salvar_jogo_em_andamento(
             classificados,
             jogo.historico,
             fases,
+            pesos=jogo.pesos,
         )
     except persistencia.SaveTravado:
-        copia = list(classificados) if classificados is not None else None
-        jogo.save_pendente = (temporada, copia, fases)
+        jogo.save_pendente = (temporada, _copia(classificados), fases)
         return False
     jogo.save_pendente = None
+    jogo.ultimo_retrato = (temporada, _copia(classificados), list(fases))
     return True
+
+
+def _copia(classificados: list[Equipe] | None) -> list[Equipe] | None:
+    """Cópia rasa da lista de classificados (as `Equipe` continuam as
+    mesmas), para o retrato guardado não mudar junto com a memória."""
+    return list(classificados) if classificados is not None else None

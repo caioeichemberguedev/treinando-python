@@ -4,6 +4,7 @@ import pytest
 
 import persistencia
 from equipe import Equipe
+from partida import Pesos
 from web.estado import encerrar_jogo, iniciar_jogo, obter_jogo, salvar_jogo_em_andamento
 
 NOME_SAVE = "3_01_01_2026"
@@ -246,3 +247,89 @@ def test_salvar_jogo_em_andamento_com_fases_explicitas_usa_as_recebidas(dir_save
     salvar_jogo_em_andamento(jogo, 2026, [time_a, time_b], [])
 
     assert persistencia.carregar_jogo_salvo(NOME_SAVE)["fases_da_temporada"] == []
+
+
+# --- E-023-T9: pesos da partida e último retrato ------------------------------
+
+def test_iniciar_jogo_sem_pesos_usa_o_padrao_equilibrado():
+    jogo = iniciar_jogo("Campeonato Teste", _time_escolhido(), 2026, _classificados())
+
+    assert jogo.pesos == Pesos()
+
+
+def test_iniciar_jogo_guarda_os_pesos_recebidos():
+    pesos = Pesos(forca=8, financas=0, torcida=3, mando=10)
+
+    jogo = iniciar_jogo("Campeonato Teste", _time_escolhido(), 2026, _classificados(), pesos=pesos)
+
+    assert jogo.pesos == pesos
+
+
+def test_salvar_jogo_em_andamento_grava_os_pesos_do_jogo(dir_saves):
+    time_a, time_b, _ = _times_com_id()
+    pesos = Pesos(forca=8, financas=0, torcida=3, mando=10)
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, [time_a, time_b], nome_save=NOME_SAVE, pesos=pesos)
+
+    salvar_jogo_em_andamento(jogo, 2026, [time_a, time_b])
+
+    assert persistencia.carregar_jogo_salvo(NOME_SAVE)["pesos"] == pesos
+
+
+def test_ultimo_retrato_comeca_none():
+    jogo = iniciar_jogo("Campeonato Teste", _time_escolhido(), 2026, _classificados(), nome_save=NOME_SAVE)
+
+    assert jogo.ultimo_retrato is None
+
+
+def test_ultimo_retrato_igual_aos_argumentos_da_ultima_gravacao(dir_saves):
+    time_a, time_b, time_c = _times_com_id()
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, [time_a, time_b, time_c], nome_save=NOME_SAVE,
+                        fases_da_temporada=FASES_EM_ANDAMENTO)
+
+    salvar_jogo_em_andamento(jogo, 2026, [time_c, time_a])
+
+    assert jogo.ultimo_retrato == (2026, [time_c, time_a], FASES_EM_ANDAMENTO)
+
+    salvar_jogo_em_andamento(jogo, 2027, None)
+
+    assert jogo.ultimo_retrato == (2027, None, [])
+
+
+def test_ultimo_retrato_guarda_copias_das_listas(dir_saves):
+    time_a, time_b, _ = _times_com_id()
+    classificados = [time_a, time_b]
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, classificados, nome_save=NOME_SAVE,
+                        fases_da_temporada=FASES_EM_ANDAMENTO)
+
+    salvar_jogo_em_andamento(jogo, 2026, classificados)
+    classificados.pop()
+    jogo.fases_da_temporada.append({"nome_fase": "Nova", "confrontos": []})
+
+    _temporada, classificados_retrato, fases_retrato = jogo.ultimo_retrato
+    assert classificados_retrato == [time_a, time_b]
+    assert classificados_retrato[0] is time_a
+    assert fases_retrato == FASES_EM_ANDAMENTO
+
+
+def test_ultimo_retrato_nao_muda_quando_o_save_esta_travado(dir_saves, monkeypatch):
+    time_a, time_b, _ = _times_com_id()
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, [time_a, time_b], nome_save=NOME_SAVE)
+    salvar_jogo_em_andamento(jogo, 2026, [time_a, time_b])
+    retrato_gravado = jogo.ultimo_retrato
+
+    def travado(*args, **kwargs):
+        raise persistencia.SaveTravado(persistencia.MENSAGEM_SAVE_TRAVADO)
+
+    monkeypatch.setattr(persistencia, "salvar_jogo", travado)
+
+    assert salvar_jogo_em_andamento(jogo, 2027, None) is False
+    assert jogo.ultimo_retrato == retrato_gravado
+    assert jogo.save_pendente == (2027, None, [])
+
+
+def test_salvar_sem_nome_save_nao_preenche_ultimo_retrato():
+    jogo = iniciar_jogo("Campeonato Teste", _time_escolhido(), 2026, _classificados())
+
+    salvar_jogo_em_andamento(jogo, 2026, jogo.classificados)
+
+    assert jogo.ultimo_retrato is None

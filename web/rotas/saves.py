@@ -54,6 +54,8 @@ def carregar_save(nome_save: str):
     as fases já jogadas da temporada voltam do save para
     `jogo.fases_da_temporada` (E-014) — o histórico da temporada fica
     completo ao terminar. Com `classificados` `None` elas já vêm vazias.
+    Os pesos da partida da carreira (E-023, `dados["pesos"]`) também vão
+    para o jogo em memória e seguem nas próximas gravações.
 
     O roster completo do campeonato (`times`) é sempre recarregado aqui e
     guardado em `times_do_campeonato`, independente de `classificados` já vir
@@ -92,6 +94,7 @@ def carregar_save(nome_save: str):
         times_do_campeonato=times,
         nome_save=nome_save,
         fases_da_temporada=dados.get("fases_da_temporada", []),
+        pesos=dados.get("pesos"),
     )
     if sorteou:
         salvar_jogo_em_andamento(jogo, jogo.temporada, jogo.classificados)
