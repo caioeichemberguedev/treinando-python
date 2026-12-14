@@ -5,7 +5,13 @@ import pytest
 import persistencia
 from equipe import Equipe
 from partida import Pesos
-from web.estado import encerrar_jogo, iniciar_jogo, obter_jogo, salvar_jogo_em_andamento
+from web.estado import (
+    encerrar_jogo,
+    iniciar_jogo,
+    obter_jogo,
+    registrar_retrato_carregado,
+    salvar_jogo_em_andamento,
+)
 
 NOME_SAVE = "3_01_01_2026"
 
@@ -288,11 +294,11 @@ def test_ultimo_retrato_igual_aos_argumentos_da_ultima_gravacao(dir_saves):
 
     salvar_jogo_em_andamento(jogo, 2026, [time_c, time_a])
 
-    assert jogo.ultimo_retrato == (2026, [time_c, time_a], FASES_EM_ANDAMENTO)
+    assert jogo.ultimo_retrato == (2026, [time_c, time_a], FASES_EM_ANDAMENTO, None)
 
     salvar_jogo_em_andamento(jogo, 2027, None)
 
-    assert jogo.ultimo_retrato == (2027, None, [])
+    assert jogo.ultimo_retrato == (2027, None, [], None)
 
 
 def test_ultimo_retrato_guarda_copias_das_listas(dir_saves):
@@ -305,7 +311,7 @@ def test_ultimo_retrato_guarda_copias_das_listas(dir_saves):
     classificados.pop()
     jogo.fases_da_temporada.append({"nome_fase": "Nova", "confrontos": []})
 
-    _temporada, classificados_retrato, fases_retrato = jogo.ultimo_retrato
+    _temporada, classificados_retrato, fases_retrato, _fase_parcial = jogo.ultimo_retrato
     assert classificados_retrato == [time_a, time_b]
     assert classificados_retrato[0] is time_a
     assert fases_retrato == FASES_EM_ANDAMENTO
@@ -324,7 +330,7 @@ def test_ultimo_retrato_nao_muda_quando_o_save_esta_travado(dir_saves, monkeypat
 
     assert salvar_jogo_em_andamento(jogo, 2027, None) is False
     assert jogo.ultimo_retrato == retrato_gravado
-    assert jogo.save_pendente == (2027, None, [])
+    assert jogo.save_pendente == (2027, None, [], None)
 
 
 def test_salvar_sem_nome_save_nao_preenche_ultimo_retrato():
@@ -333,3 +339,76 @@ def test_salvar_sem_nome_save_nao_preenche_ultimo_retrato():
     salvar_jogo_em_andamento(jogo, 2026, jogo.classificados)
 
     assert jogo.ultimo_retrato is None
+
+
+# --- fase parcial (jogo de ida salvo, E-023-T21) -------------------------------
+
+FASE_PARCIAL = {
+    "nome_fase": "Final - Campeonato Teste",
+    "confrontos": [],
+    "detalhes": [],
+    "pendente": {"id_a": 901, "id_b": 902, "ida": [2, 1], "volta": None},
+}
+
+
+def test_salvar_com_fase_parcial_grava_e_guarda_no_ultimo_retrato(dir_saves):
+    time_a, time_b, _ = _times_com_id()
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, [time_a, time_b], nome_save=NOME_SAVE)
+
+    assert salvar_jogo_em_andamento(jogo, 2026, [time_a, time_b], fase_parcial=FASE_PARCIAL) is True
+
+    assert persistencia.carregar_jogo_salvo(NOME_SAVE)["fase_parcial"] == FASE_PARCIAL
+    assert jogo.ultimo_retrato == (2026, [time_a, time_b], [], FASE_PARCIAL)
+
+
+def test_salvar_sem_fase_parcial_apaga_a_gravada(dir_saves):
+    time_a, time_b, _ = _times_com_id()
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, [time_a, time_b], nome_save=NOME_SAVE)
+    salvar_jogo_em_andamento(jogo, 2026, [time_a, time_b], fase_parcial=FASE_PARCIAL)
+
+    salvar_jogo_em_andamento(jogo, 2026, [time_a])
+
+    assert persistencia.carregar_jogo_salvo(NOME_SAVE)["fase_parcial"] is None
+    assert jogo.ultimo_retrato[3] is None
+
+
+def test_salvar_temporada_nova_descarta_a_fase_parcial(dir_saves):
+    time_a, time_b, _ = _times_com_id()
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, [time_a, time_b], nome_save=NOME_SAVE)
+
+    assert salvar_jogo_em_andamento(jogo, 2027, None, fase_parcial=FASE_PARCIAL) is True
+
+    assert persistencia.carregar_jogo_salvo(NOME_SAVE)["fase_parcial"] is None
+    assert jogo.ultimo_retrato == (2027, None, [], None)
+
+
+def test_save_travado_guarda_a_fase_parcial_no_pendente_e_repete_com_ela(dir_saves, monkeypatch):
+    time_a, time_b, _ = _times_com_id()
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, [time_a, time_b], nome_save=NOME_SAVE)
+    original = persistencia.salvar_jogo
+
+    def travado(*args, **kwargs):
+        raise persistencia.SaveTravado(persistencia.MENSAGEM_SAVE_TRAVADO)
+
+    monkeypatch.setattr(persistencia, "salvar_jogo", travado)
+    assert salvar_jogo_em_andamento(jogo, 2026, [time_a, time_b], fase_parcial=FASE_PARCIAL) is False
+    assert jogo.save_pendente == (2026, [time_a, time_b], [], FASE_PARCIAL)
+
+    monkeypatch.setattr(persistencia, "salvar_jogo", original)
+    assert salvar_jogo_em_andamento(jogo, *jogo.save_pendente) is True
+
+    assert persistencia.carregar_jogo_salvo(NOME_SAVE)["fase_parcial"] == FASE_PARCIAL
+
+
+def test_registrar_retrato_carregado_guarda_a_fase_parcial():
+    time_a, time_b, _ = _times_com_id()
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, [time_a, time_b], nome_save=NOME_SAVE)
+
+    registrar_retrato_carregado(jogo, 2026, [time_a, time_b], FASES_EM_ANDAMENTO, FASE_PARCIAL)
+    assert jogo.ultimo_retrato == (2026, [time_a, time_b], FASES_EM_ANDAMENTO, FASE_PARCIAL)
+
+    registrar_retrato_carregado(jogo, 2027, None, [], FASE_PARCIAL)
+    assert jogo.ultimo_retrato == (2027, None, [], None)
+
+    registrar_retrato_carregado(jogo, 2026, [time_a], None)
+    assert jogo.ultimo_retrato == (2026, [time_a], [], None)

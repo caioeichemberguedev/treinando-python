@@ -156,7 +156,7 @@ def test_salvar_em_andamento_devolve_false_e_guarda_o_retrato_pendente(travado):
 
     assert estado.salvar_jogo_em_andamento(jogo, 2030, classificados) is False
 
-    temporada, pendentes, fases = jogo.save_pendente
+    temporada, pendentes, fases, _fase_parcial = jogo.save_pendente
     assert temporada == 2030
     assert _ids(pendentes) == _ids(classificados)
     assert pendentes is not classificados  # cópia: o retrato não muda junto
@@ -189,7 +189,7 @@ def test_novo_jogo_com_save_travado_segue_em_memoria(travado):
 
     assert travado.tentativas == 1
     assert jogo is not None
-    assert jogo.save_pendente == (2026, jogo.classificados, [])
+    assert jogo.save_pendente == (2026, jogo.classificados, [], None)
     assert not _caminho_save(jogo).exists()
 
 
@@ -199,7 +199,7 @@ def test_fase_decidida_pela_ultima_cobranca_com_save_travado(travado):
     _decidir_fase_atual()
 
     assert jogo.fase_atual["confronto_pendente"] is None
-    temporada, pendentes, fases = jogo.save_pendente
+    temporada, pendentes, fases, _fase_parcial = jogo.save_pendente
     assert temporada == 2026
     assert _ids(pendentes) == _ids(jogo.fase_atual["proximos"])
     assert len(pendentes) == 2
@@ -213,7 +213,7 @@ def test_final_e_proxima_temporada_com_save_travado(travado):
     _jogar_temporada_ate_o_campeao()
 
     assert jogo.campeao is not None
-    assert jogo.save_pendente == (2027, None, [])
+    assert jogo.save_pendente == (2027, None, [], None)
     assert len(jogo.historico) == 1
 
     resposta = client.post("/campeao/continuar", follow_redirects=False)
@@ -222,7 +222,7 @@ def test_final_e_proxima_temporada_com_save_travado(travado):
     assert resposta.headers["location"] == "/carreira"
     assert jogo.temporada == 2027
     assert jogo.campeao is None
-    temporada, pendentes, fases = jogo.save_pendente
+    temporada, pendentes, fases, _fase_parcial = jogo.save_pendente
     assert temporada == 2027
     assert _ids(pendentes) == _ids(jogo.classificados)
     assert fases == []
@@ -345,7 +345,7 @@ def test_carregar_save_entre_temporadas_com_save_travado(monkeypatch):
     assert resposta.headers["location"] == "/carreira"
     carregado = estado.obter_jogo()
     assert falso.tentativas == 1
-    temporada, pendentes, fases = carregado.save_pendente
+    temporada, pendentes, fases, _fase_parcial = carregado.save_pendente
     assert temporada == 2027
     assert fases == []
     assert _ids(pendentes) == _ids(carregado.classificados)
@@ -374,14 +374,25 @@ def test_aviso_em_campeao_penaltis_equipes_e_campeoes(travado):
     assert _mostra_aviso(resposta.text)
 
 
-def test_segunda_falha_substitui_o_pendente_pelo_retrato_mais_novo(travado):
+def test_segunda_falha_substitui_o_pendente_pelo_retrato_mais_novo(travado, monkeypatch):
+    # Motor fixo: o time de menor id faz 2 x 0, em casa ou fora (agregado
+    # 4 x 0) — nenhum confronto vai aos pênaltis, então a volta nunca grava
+    # fase parcial e o número de tentativas é sempre o mesmo.
+    def simular(mandante, visitante, pesos, rng=None):
+        gols_m, gols_v = (2, 0) if mandante.id < visitante.id else (0, 2)
+        return Partida(mandante, visitante, gols_m, gols_v)
+
+    monkeypatch.setattr(campeonato, "simular_partida", simular)
     jogo = _novo_jogo("Copa Teste", 905)
     assert jogo.save_pendente[1] is not None and len(jogo.save_pendente[1]) == 4
 
     _decidir_fase_atual()
 
-    assert travado.tentativas == 2
+    # Novo jogo + fim da ida (fase parcial, E-023-T21) + fase decidida na
+    # volta.
+    assert travado.tentativas == 3
     assert len(jogo.save_pendente[1]) == 2
+    assert jogo.save_pendente[3] is None  # fase fechada: sem fase parcial
 
 
 def test_pendente_e_retrato_congelado_mesmo_se_a_lista_original_mudar(travado):

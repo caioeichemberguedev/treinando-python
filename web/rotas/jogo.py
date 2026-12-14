@@ -11,7 +11,11 @@ jogador). Os demais confrontos da fase são resolvidos automaticamente
 Gravação da carreira (E-018), nos mesmos momentos do terminal e sempre via
 `web.estado.salvar_jogo_em_andamento`: no novo jogo, quando a fase fica
 decidida (`_fechar_fase` — a final já coroa o campeão e grava a próxima
-temporada) e ao seguir para a próxima temporada. O "Seguir" da fase
+temporada) e ao seguir para a próxima temporada. No meio da fase (E-023),
+o fim da ida do jogador e a volta com o agregado empatado gravam a fase
+parcial (`_gravar_fase_parcial`); fechar a fase grava sem ela (apaga a
+gravada), e carregar um save com fase parcial continua dali
+(`fase_atual_retomada`, usado por `web/rotas/saves.py`). O "Seguir" da fase
 decidida só navega até o dashboard da carreira (`/carreira`, E-019) — ou
 até `/campeao` no fim da temporada — e não grava nada.
 """
@@ -25,8 +29,11 @@ from campeonato import (
     agregado_parcial,
     confronto_ida_e_volta,
     jogar_proxima_partida,
+    mando_do_proximo_jogo,
     montar_confrontos_fase,
+    montar_fase_parcial,
     registro_da_fase,
+    retomar_fase_parcial,
     sortear_classificados,
     total_de_fases,
 )
@@ -168,6 +175,34 @@ def _resolver_fase_atual(jogo: EstadoJogo) -> None:
         _fechar_fase(jogo)
 
 
+def fase_atual_retomada(classificados: list[Equipe], fase_parcial: dict) -> dict:
+    """Monta o `jogo.fase_atual` (mesmo formato de `_resolver_fase_atual`)
+    a partir da fase parcial de um save (jogo de ida salvo, E-023 — gravada
+    pela web ou pelo terminal), via `campeonato.retomar_fase_parcial` sobre
+    `classificados` (a lista da fase em jogo). Função pura: não mexe em
+    estado nem grava; fase parcial inconsistente com `classificados` (id
+    que não está lá) levanta `ValueError`, antes de qualquer mudança.
+
+    Os confrontos dos bots voltam como estavam (nada é resimulado nem
+    `registrar_vitoria`/`registrar_eliminacao` de novo) e
+    `partidas_jogador` volta com a ida (e a volta, se já jogada, sem os
+    minutos dos gols): `/fase` leva então à volta em `/fase/partida`, ou aos
+    pênaltis se a volta empatou o agregado.
+    """
+    nome_fase, confrontos, confronto_pendente, proximos, partidas = retomar_fase_parcial(
+        classificados, fase_parcial
+    )
+    return {
+        "nome_fase": nome_fase,
+        "confrontos": confrontos,
+        "confronto_pendente": confronto_pendente,
+        "proximos": proximos,
+        "partidas_jogador": partidas,
+        # Os primeiros N jogos vieram do save, sem os minutos dos gols.
+        "partidas_retomadas": len(partidas),
+    }
+
+
 def _retrato_apos_fase(jogo: EstadoJogo) -> tuple[int, list[Equipe] | None]:
     """`(temporada, classificados)` do "depois" da fase decidida — o que o
     save guarda: `(temporada + 1, None)` se a temporada acabou (campeão
@@ -185,7 +220,8 @@ def _fechar_fase(jogo: EstadoJogo) -> None:
     `registro_da_fase`); se sobrou 1 classificado, coroa o campeão e soma a
     temporada ao `historico` (cópia de `fases_da_temporada` + `campeao.id`,
     sem converter de novo); e grava o retrato do "depois"
-    (`_retrato_apos_fase`).
+    (`_retrato_apos_fase`), sem fase parcial — o que apaga a do jogo de ida
+    salvo, se houver (E-023).
 
     Não mexe em `jogo.classificados` nem em `jogo.fase_atual`: a tela da fase
     continua mostrando o resultado até o "Seguir".
@@ -334,12 +370,15 @@ def _times_do_confronto_do_jogador(fase_atual: dict) -> tuple | None:
     return partidas[0].mandante, partidas[0].visitante
 
 
-def _partida_para_exibir(partida, indice: int) -> dict:
+def _partida_para_exibir(partida, indice: int, retomada: bool = False) -> dict:
     """Dados de uma `Partida` já jogada para `partida.html`: rótulo, times,
     placar e a lista de gols em ordem de minuto, cada um com o time que
-    marcou (o template não decide de quem é o gol)."""
+    marcou (o template não decide de quem é o gol). `retomada=True` = jogo
+    que veio de um save (E-023-T21), sem os minutos dos gols: o template não
+    carrega o relógio ao vivo, nem num 0 x 0."""
     return {
         "rotulo": ROTULOS_DOS_JOGOS[indice],
+        "retomada": retomada,
         "mandante": partida.mandante,
         "visitante": partida.visitante,
         "gols_mandante": partida.gols_mandante,
@@ -365,10 +404,11 @@ def _proxima_acao(jogo: EstadoJogo, time_a, time_b) -> dict:
     fase_atual = jogo.fase_atual
     if fase_atual["confronto_pendente"] is None:
         return {"tipo": "seguir"}
-    jogados = len(_partidas_do_jogador(fase_atual))
+    partidas = _partidas_do_jogador(fase_atual)
+    jogados = len(partidas)
     if jogados == 2:
         return {"tipo": "penaltis"}
-    mandante, visitante = (time_a, time_b) if jogados == 0 else (time_b, time_a)
+    mandante, visitante = mando_do_proximo_jogo((time_a, time_b), partidas)
     rotulo = ROTULOS_DOS_JOGOS[jogados]
     return {
         "tipo": "jogar",
@@ -388,7 +428,11 @@ def _contexto_partida(jogo: EstadoJogo, time_a, time_b) -> dict:
     fase_atual = jogo.fase_atual
     partidas = _partidas_do_jogador(fase_atual)
 
-    partida = _partida_para_exibir(partidas[-1], len(partidas) - 1) if partidas else None
+    partida = None
+    if partidas:
+        indice = len(partidas) - 1
+        retomada = indice < fase_atual.get("partidas_retomadas", 0)
+        partida = _partida_para_exibir(partidas[indice], indice, retomada)
     agregado = None
     if partidas:
         gols_a, gols_b = agregado_parcial(partidas)
@@ -454,6 +498,10 @@ def jogar_partida():
     os `"detalhes"`); agregado empatado → fica pendente, à espera dos
     pênaltis (`/fase/penaltis`). Gol fora não desempata.
 
+    Depois da ida e da volta empatada, grava a fase parcial
+    (`_gravar_fase_parcial`): sair e carregar continua na volta ou nos
+    pênaltis (a disputa em si não é gravada, recomeça do zero).
+
     Sem jogo ou fase → 404; sem confronto do jogador pendente ou com a ida
     e a volta já jogadas → 400, sem mudar nada.
     """
@@ -470,14 +518,32 @@ def jogar_partida():
     partidas = partidas + [jogar_proxima_partida(pendente, partidas, jogo.pesos)]
     fase_atual["partidas_jogador"] = partidas
 
-    if len(partidas) == 2:
+    gols_a, gols_b = agregado_parcial(partidas)
+    if len(partidas) == 2 and gols_a != gols_b:
         ida, volta = partidas
-        gols_a, gols_b = agregado_parcial(partidas)
-        if gols_a != gols_b:
-            time_a, time_b = pendente
-            _concluir_confronto_do_jogador(jogo, confronto_ida_e_volta(time_a, time_b, ida, volta))
+        time_a, time_b = pendente
+        _concluir_confronto_do_jogador(jogo, confronto_ida_e_volta(time_a, time_b, ida, volta))
+    else:
+        # Fim da ida, ou volta com o agregado empatado: a fase fica parcial.
+        _gravar_fase_parcial(jogo)
 
     return RedirectResponse(url="/fase/partida", status_code=303)
+
+
+def _gravar_fase_parcial(jogo: EstadoJogo) -> None:
+    """Grava a fase em jogo no meio (jogo de ida salvo, E-023): os
+    classificados da fase atual, as fases já fechadas e a fase parcial
+    (`montar_fase_parcial`: bots já decididos + ida, e a volta se já foi
+    jogada). Carregar esse save continua na volta (ou nos pênaltis) sem
+    resimular os bots. Save travado vira `save_pendente`, como sempre."""
+    fase_atual = jogo.fase_atual
+    fase_parcial = montar_fase_parcial(
+        fase_atual["nome_fase"],
+        fase_atual["confrontos"],
+        fase_atual["confronto_pendente"],
+        _partidas_do_jogador(fase_atual),
+    )
+    salvar_jogo_em_andamento(jogo, jogo.temporada, jogo.classificados, fase_parcial=fase_parcial)
 
 
 def _turno_atual(estado_disputa: dict) -> str:

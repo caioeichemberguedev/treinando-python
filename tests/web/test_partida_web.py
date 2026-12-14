@@ -589,8 +589,9 @@ def test_volta_decidida_com_save_travado_nao_da_500(monkeypatch):
     _jogar()
 
     assert jogo.save_pendente is not None
-    temporada, _, fases = jogo.save_pendente
+    temporada, _, fases, fase_parcial = jogo.save_pendente
     assert temporada == 2027  # final decidida: retrato da próxima temporada
+    assert fase_parcial is None  # fase fechada: sem jogo de ida salvo
     tela = client.get("/fase/partida")
     assert tela.status_code == 200
     assert persistencia.MENSAGEM_SAVE_TRAVADO in tela.text

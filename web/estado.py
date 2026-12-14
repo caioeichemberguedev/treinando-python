@@ -14,7 +14,9 @@ retrato não gravado fica em `EstadoJogo.save_pendente`, todas as páginas
 mostram um aviso e `POST /carreira/salvar` tenta gravar de novo.
 
 Desde o E-023, o jogo também guarda os pesos do motor de partida da
-carreira (`EstadoJogo.pesos`), que vão para o save em toda gravação.
+carreira (`EstadoJogo.pesos`), que vão para o save em toda gravação, e a
+fase pode ser gravada no meio (jogo de ida do jogador salvo): o retrato
+ganha a `fase_parcial` (formato de `campeonato.montar_fase_parcial`).
 """
 
 from dataclasses import dataclass, field
@@ -79,11 +81,13 @@ class EstadoJogo:
     memória, que `salvar_jogo_em_andamento` nunca grava.
 
     `save_pendente` é o retrato `(temporada, classificados,
-    fases_da_temporada)` da última gravação que falhou porque o save estava
-    travado (E-015) — os argumentos de `salvar_jogo_em_andamento` com as
-    fases do momento da falha (E-014), para tentar de novo depois
-    (`salvar_jogo_em_andamento(jogo, *jogo.save_pendente)`). `None` quando a última gravação deu certo (ou nenhuma
-    falhou). Cada save é um retrato completo da carreira, então basta
+    fases_da_temporada, fase_parcial)` da última gravação que falhou porque
+    o save estava travado (E-015) — os argumentos de
+    `salvar_jogo_em_andamento` com as fases do momento da falha (E-014) e a
+    fase parcial (jogo de ida salvo, E-023; `None` se não havia), para
+    tentar de novo depois (`salvar_jogo_em_andamento(jogo,
+    *jogo.save_pendente)`). `None` quando a última gravação deu certo (ou
+    nenhuma falhou). Cada save é um retrato completo da carreira, então basta
     guardar o mais recente: se outra gravação falhar, ele é substituído.
 
     `pesos` são os pesos do motor de partida da carreira (`partida.Pesos`,
@@ -91,7 +95,7 @@ class EstadoJogo:
     ao carregar, e gravados em toda chamada de `salvar_jogo_em_andamento`.
 
     `ultimo_retrato` é o retrato `(temporada, classificados,
-    fases_da_temporada)` da última gravação que DEU CERTO — os mesmos
+    fases_da_temporada, fase_parcial)` da última gravação que DEU CERTO — os mesmos
     valores passados a `persistencia.salvar_jogo`, com cópias das listas.
     Serve para regravar o mesmo retrato com outros pesos (tela de
     configurações da carreira) sem montar um retrato inconsistente no meio
@@ -171,6 +175,7 @@ def salvar_jogo_em_andamento(
     temporada: int,
     classificados: list[Equipe] | None,
     fases_da_temporada: list | None = None,
+    fase_parcial: dict | None = None,
 ) -> bool:
     """Grava a carreira de `jogo` em `saves/<jogo.nome_save>.db`.
 
@@ -187,11 +192,18 @@ def salvar_jogo_em_andamento(
     com as fases do momento da falha) ou, por padrão,
     `jogo.fases_da_temporada` (inclusive a fase que acabou de fechar).
 
+    `fase_parcial` (E-023): a fase em jogo gravada no meio, depois da ida
+    (ou da volta empatada) do jogador, no formato de
+    `campeonato.montar_fase_parcial` — nesse caso `classificados` é a lista
+    da fase em jogo. `None` (padrão) apaga a fase parcial do save, como
+    quando a fase fecha. Com `classificados=None` ela é sempre descartada
+    (temporada nova não tem fase em jogo).
+
     Não faz nada se `jogo.nome_save` for `None` (jogo só em memória) e
     devolve `True` (não há o que ficar pendente).
 
     Se o save estiver travado (`persistencia.SaveTravado`, E-015), não
-    levanta: guarda `(temporada, classificados, fases)` em
+    levanta: guarda `(temporada, classificados, fases, fase_parcial)` em
     `jogo.save_pendente` (com cópias das listas, para o retrato não mudar
     junto com a memória — as fases fechadas em si nunca mudam) e devolve
     `False` — o jogo segue em memória e a página mostra o aviso.
@@ -202,6 +214,7 @@ def salvar_jogo_em_andamento(
         return True
     if classificados is None:
         fases = []
+        fase_parcial = None
     elif fases_da_temporada is not None:
         fases = list(fases_da_temporada)
     else:
@@ -216,12 +229,13 @@ def salvar_jogo_em_andamento(
             jogo.historico,
             fases,
             pesos=jogo.pesos,
+            fase_parcial=fase_parcial,
         )
     except persistencia.SaveTravado:
-        jogo.save_pendente = (temporada, _copia(classificados), fases)
+        jogo.save_pendente = (temporada, _copia(classificados), fases, fase_parcial)
         return False
     jogo.save_pendente = None
-    jogo.ultimo_retrato = (temporada, _copia(classificados), list(fases))
+    jogo.ultimo_retrato = (temporada, _copia(classificados), list(fases), fase_parcial)
     return True
 
 
@@ -230,14 +244,20 @@ def registrar_retrato_carregado(
     temporada: int,
     classificados: list[Equipe] | None,
     fases_da_temporada: list | None,
+    fase_parcial: dict | None = None,
 ) -> None:
     """Guarda em `jogo.ultimo_retrato` o retrato que JÁ está no save (lido
     ao carregar a carreira), no mesmo formato de `salvar_jogo_em_andamento`
-    (`classificados=None` → fases `[]`). Não grava nada: serve para a tela
-    de configurações regravar esse retrato com outros pesos mesmo quando o
-    carregamento não gravou (carregar no meio da temporada, E-018)."""
-    fases = [] if classificados is None else list(fases_da_temporada or [])
-    jogo.ultimo_retrato = (temporada, _copia(classificados), fases)
+    (`classificados=None` → fases `[]` e sem fase parcial). Não grava
+    nada: serve para a tela de configurações regravar esse retrato com
+    outros pesos mesmo quando o carregamento não gravou (carregar no meio
+    da temporada, E-018) — inclusive a fase parcial (jogo de ida salvo,
+    E-023), que senão seria apagada do save."""
+    if classificados is None:
+        fases, fase_parcial = [], None
+    else:
+        fases = list(fases_da_temporada or [])
+    jogo.ultimo_retrato = (temporada, _copia(classificados), fases, fase_parcial)
 
 
 def _copia(classificados: list[Equipe] | None) -> list[Equipe] | None:

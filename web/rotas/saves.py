@@ -17,6 +17,7 @@ from fastapi.responses import RedirectResponse
 from campeonato import sortear_classificados, unificar_time_escolhido
 from persistencia import carregar_equipes, carregar_jogo_salvo, excluir_jogo_salvo, listar_saves
 from web.estado import iniciar_jogo, registrar_retrato_carregado, salvar_jogo_em_andamento
+from web.rotas.jogo import fase_atual_retomada
 from web.templates_config import templates
 
 router = APIRouter(tags=["saves"])
@@ -59,6 +60,16 @@ def carregar_save(nome_save: str):
     do save vira `jogo.ultimo_retrato` (`registrar_retrato_carregado`, sem
     gravar), para `/carreira/configuracoes` regravá-lo com outros pesos.
 
+    Jogo de ida salvo (E-023, `dados["fase_parcial"]`, gravado pela web ou
+    pelo terminal): a fase em jogo é remontada em `jogo.fase_atual`
+    (`fase_atual_retomada`) com os confrontos dos bots como estavam — sem
+    resimular nem somar finanças/fãs de novo — e a ida (e a volta, se
+    houver) do jogador; "Jogar próxima fase" cai na volta em
+    `/fase/partida`, ou nos pênaltis. A fase parcial também entra no
+    `ultimo_retrato`, para a tela de configurações não apagá-la. Fase
+    parcial inconsistente com os classificados (id que não está lá) = save
+    inválido: 404, sem trocar o jogo em memória.
+
     O roster completo do campeonato (`times`) é sempre recarregado aqui e
     guardado em `times_do_campeonato`, independente de `classificados` já vir
     preenchido ou não. O time do jogador é um objeto só em todo lugar
@@ -87,6 +98,16 @@ def carregar_save(nome_save: str):
             )
         classificados = sortear_classificados(times)
 
+    # Monta a fase retomada ANTES de mexer no jogo em memória: fase parcial
+    # inconsistente = save inválido (404), sem deixar nada meio carregado.
+    fase_parcial = dados.get("fase_parcial")
+    fase_atual = None
+    if fase_parcial is not None and not sorteou:
+        try:
+            fase_atual = fase_atual_retomada(classificados, fase_parcial)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Carreira salva não encontrada ou inválida.") from None
+
     jogo = iniciar_jogo(
         campeonato,
         dados["time_escolhido"],
@@ -100,7 +121,10 @@ def carregar_save(nome_save: str):
     )
     # O retrato lido do save (antes do sorteio) vira o `ultimo_retrato`: é o
     # que está no disco, para `/carreira/configuracoes` poder regravá-lo.
-    registrar_retrato_carregado(jogo, dados["temporada"], dados["classificados"], dados.get("fases_da_temporada"))
+    registrar_retrato_carregado(
+        jogo, dados["temporada"], dados["classificados"], dados.get("fases_da_temporada"), fase_parcial
+    )
+    jogo.fase_atual = fase_atual
     if sorteou:
         salvar_jogo_em_andamento(jogo, jogo.temporada, jogo.classificados)
 
