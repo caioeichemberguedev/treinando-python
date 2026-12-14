@@ -82,10 +82,11 @@
             <dl class="metricas metricas-carreira">
                 <div class="metrica"><dt>Jogos</dt><dd>{{ resumo.jogos }}</dd></div>
                 <div class="metrica"><dt>Vitórias</dt><dd>{{ resumo.vitorias }}</dd></div>
+                <div class="metrica"><dt>Empates</dt><dd>{{ resumo.empates }}</dd></div>
                 <div class="metrica"><dt>Derrotas</dt><dd>{{ resumo.derrotas }}</dd></div>
                 <div class="metrica"><dt>Aproveitamento</dt><dd>{% if resumo.aproveitamento is none %}—{% else %}{{ "%.1f"|format(resumo.aproveitamento) }}%{% endif %}</dd></div>
-                <div class="metrica"><dt>Gols de pênalti marcados</dt><dd>{{ resumo.gols_marcados }}</dd></div>
-                <div class="metrica"><dt>Gols de pênalti sofridos</dt><dd>{{ resumo.gols_sofridos }}</dd></div>
+                <div class="metrica"><dt>Gols marcados</dt><dd>{{ resumo.gols_marcados }}</dd></div>
+                <div class="metrica"><dt>Gols sofridos</dt><dd>{{ resumo.gols_sofridos }}</dd></div>
                 <div class="metrica"><dt>Títulos na carreira</dt><dd>{{ resumo.titulos }}</dd></div>
                 <div class="metrica metrica-texto"><dt>Melhor campanha</dt><dd>{% if estatisticas.melhor %}{{ estatisticas.melhor.rotulo }} ({{ estatisticas.melhor.temporadas|join(", ") }}){% else %}Nenhuma temporada concluída ainda{% endif %}</dd></div>
             </dl>

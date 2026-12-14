@@ -10,7 +10,12 @@ import pytest
 import persistencia
 from campeonato import montar_classificacao, montar_confrontos_fase, registro_da_fase
 from equipe import Equipe
-from estatisticas import confrontos_do_time, nome_fase_curto, resumo_da_carreira
+from estatisticas import (
+    confrontos_do_time,
+    nome_fase_curto,
+    partidas_do_time,
+    resumo_da_carreira,
+)
 
 NOME_SAVE = "1_01_01_2026"
 
@@ -44,17 +49,27 @@ def _jogar_temporada(times, ano, campeonato="Copa X"):
 
 
 def _contagem_independente(historico, id_time):
-    jogos = vitorias = pro = contra = 0
+    """Conta por JOGO (E-023): fase com "detalhes" dá 2 jogos por confronto
+    com gols de partida; fase antiga dá 1 jogo sem gols (eram pênaltis)."""
+    jogos = vitorias = empates = pro = contra = 0
     for temporada in historico:
         for fase in temporada["fases"]:
-            for id_a, id_b, id_venc, gols_a, gols_b in fase["confrontos"]:
+            detalhes = fase.get("detalhes")
+            for indice, (id_a, id_b, id_venc, _, _) in enumerate(fase["confrontos"]):
                 if id_time not in (id_a, id_b):
                     continue
-                jogos += 1
-                vitorias += id_venc == id_time
-                pro += gols_a if id_a == id_time else gols_b
-                contra += gols_b if id_a == id_time else gols_a
-    return jogos, vitorias, pro, contra
+                if detalhes is None:
+                    jogos += 1
+                    vitorias += id_venc == id_time
+                    continue
+                for mandante, _, gols_m, gols_v in detalhes[indice]["jogos"]:
+                    meus, deles = (gols_m, gols_v) if mandante == id_time else (gols_v, gols_m)
+                    jogos += 1
+                    vitorias += meus > deles
+                    empates += meus == deles
+                    pro += meus
+                    contra += deles
+    return jogos, vitorias, empates, pro, contra
 
 
 @pytest.mark.parametrize("quantidade", [2, 3, 5, 7, 8])
@@ -71,15 +86,16 @@ def test_resumo_bate_com_historico_real_salvo_e_carregado(dir_saves, quantidade)
     assert carregado == historico
 
     for time in times:
-        jogos, vitorias, pro, contra = _contagem_independente(carregado, time.id)
+        jogos, vitorias, empates, pro, contra = _contagem_independente(carregado, time.id)
         resumo = resumo_da_carreira(carregado, time.id)
         assert resumo["jogos"] == jogos
         assert resumo["vitorias"] == vitorias
-        assert resumo["derrotas"] == jogos - vitorias
+        assert resumo["empates"] == empates
+        assert resumo["derrotas"] == jogos - vitorias - empates
         assert resumo["gols_marcados"] == pro
         assert resumo["gols_sofridos"] == contra
         assert resumo["titulos"] == sum(t["campeao"] == time.id for t in carregado)
-        assert len(list(confrontos_do_time(carregado, time.id))) == jogos
+        assert len(list(partidas_do_time(carregado, time.id))) == jogos
 
 
 def test_time_com_bye_nao_ganha_jogo_fantasma():
@@ -132,8 +148,9 @@ def test_temporada_em_andamento_montada_como_na_rota():
 
     resumo = resumo_da_carreira([em_andamento], a.id)
     assert resumo == {
-        "jogos": 1, "vitorias": 1, "derrotas": 0, "aproveitamento": 100.0,
-        "gols_marcados": 5, "gols_sofridos": 3, "titulos": 0,
+        "jogos": 1, "vitorias": 1, "empates": 0, "derrotas": 0,
+        "aproveitamento": 100.0, "gols_marcados": 0, "gols_sofridos": 0,
+        "titulos": 0,
     }
 
 

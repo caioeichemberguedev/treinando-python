@@ -187,6 +187,10 @@ def test_campeao_recebe_o_placar_da_final(monkeypatch):
         "id_vencedor": id_vencedor,
         "gols_a": gols_a,
         "gols_b": gols_b,
+        # E-023-T7: final de jogo único (fase sem "detalhes") → pênaltis.
+        "jogos": [],
+        "penaltis": [gols_a, gols_b],
+        "jogo_unico": True,
     }
     assert id_vencedor == ID_JOGADOR
 

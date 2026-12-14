@@ -393,9 +393,11 @@ def test_estatisticas_batem_com_resumo_da_carreira():
     assert _celula("Jogos", esperado["jogos"]) in html
     assert _celula("Vitórias", esperado["vitorias"]) in html
     assert _celula("Derrotas", esperado["derrotas"]) in html
+    assert _celula("Empates", esperado["empates"]) in html
     assert _celula("Aproveitamento", f"{esperado['aproveitamento']}%") in html
-    assert _celula("Gols de pênalti marcados", esperado["gols_marcados"]) in html
-    assert _celula("Gols de pênalti sofridos", esperado["gols_sofridos"]) in html
+    assert _celula("Gols marcados", esperado["gols_marcados"]) in html
+    assert _celula("Gols sofridos", esperado["gols_sofridos"]) in html
+    assert "Gols de pênalti" not in html
     assert _celula("Títulos na carreira", esperado["titulos"]) in html
     assert _celula("Melhor campanha", "Campeão (2026)") in html
 
@@ -431,8 +433,44 @@ def test_temporada_em_andamento_entra_nas_estatisticas():
     # 3 jogos do histórico + a semifinal de 2028 (vitória por 4x3).
     assert _celula("Jogos", 4) in html
     assert _celula("Vitórias", 3) in html
-    assert _celula("Gols de pênalti marcados", 12) in html
+    assert _celula("Gols marcados", 0) in html  # fase antiga: gols eram de pênalti
     assert "<td>Em andamento</td>" in html
+
+
+def test_temporada_em_andamento_ida_e_volta_conta_jogos_empates_e_gols():
+    """E-023-T7: fase nova na temporada em andamento → 2 jogos por
+    confronto, empate contado, gols de partida e aproveitamento por pontos."""
+    jogo = _jogo_com_historico()
+    a, b, c, d = (time.id for time in jogo.classificados)
+    # a x b: ida a 2x0 b, volta b 1x1 a (agregado 3x1); c x d: ida c 0x1 d, volta d 0x0 c.
+    jogo.fases_da_temporada = [
+        {
+            "nome_fase": "Semifinal - Copa Teste",
+            "confrontos": [[a, b, a, 3, 1], [c, d, d, 0, 1]],
+            "detalhes": [
+                {"jogos": [[a, b, 2, 0], [b, a, 1, 1]], "penaltis": None},
+                {"jogos": [[c, d, 0, 1], [d, c, 0, 0]], "penaltis": None},
+            ],
+        },
+    ]
+    esperado = resumo_da_carreira(
+        HISTORICO_DUAS_TEMPORADAS
+        + [{"temporada": 2028, "campeao": None, "fases": jogo.fases_da_temporada}],
+        ID_JOGADOR,
+    )
+    # 3 jogos antigos (sem gols) + ida (V 2x0) e volta (E 1x1).
+    assert (esperado["jogos"], esperado["empates"]) == (5, 1)
+
+    html = client.get("/carreira").text
+
+    assert _celula("Jogos", 5) in html
+    assert _celula("Vitórias", esperado["vitorias"]) in html
+    assert _celula("Empates", 1) in html
+    assert _celula("Derrotas", esperado["derrotas"]) in html
+    assert _celula("Gols marcados", 3) in html
+    assert _celula("Gols sofridos", 1) in html
+    assert _celula("Aproveitamento", f"{esperado['aproveitamento']:.1f}%") in html
+    assert "Gols de pênalti" not in html
 
 
 def test_eliminado_na_temporada_em_andamento_usa_a_campanha():
@@ -566,7 +604,8 @@ def test_dashboard_em_cards_com_metricas_na_ficha_e_nas_estatisticas():
     assert '<span class="chip">Copa Teste</span>' in html
     assert '<span class="chip">Temporada 2026</span>' in html
     assert _secao(html, "Ficha do time").count('<div class="metrica') == 4
-    assert _secao(html, "Estatísticas da carreira").count('<div class="metrica') == 8
+    # E-023-T7: + "Empates" (os gols deixaram de ser "de pênalti").
+    assert _secao(html, "Estatísticas da carreira").count('<div class="metrica') == 9
     assert '<div class="metrica metrica-texto"><dt>Melhor campanha</dt>' in html
     assert "<table>" not in _secao(html, "Ficha do time")
     assert 'class="painel"' not in html

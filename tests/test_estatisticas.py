@@ -4,11 +4,15 @@ import inspect
 import pytest
 
 from estatisticas import (
+    DERROTA,
+    EMPATE,
+    VITORIA,
     campanha_na_temporada,
     confronto_da_final,
     confrontos_do_time,
     detalhe_do_confronto,
     melhor_campanha,
+    partidas_do_time,
     pontos_na_temporada,
     resumo_da_carreira,
     temporada_completa,
@@ -79,16 +83,18 @@ def test_confrontos_do_time_ignora_confrontos_de_outros_times():
 
 
 def test_resumo_da_carreira_conta_jogos_vitorias_gols_e_titulos():
-    """3 vitórias em 4 jogos → aproveitamento 75.0; 1 título (2026)."""
+    """Só fases antigas: 3 vitórias em 4 jogos → aproveitamento 75.0 (9 de
+    12 pontos); 1 título (2026). Os gols antigos eram de pênalti → 0."""
     resumo = resumo_da_carreira(HISTORICO, 1)
 
     assert resumo == {
         "jogos": 4,
         "vitorias": 3,
+        "empates": 0,
         "derrotas": 1,
         "aproveitamento": 75.0,
-        "gols_marcados": 16,
-        "gols_sofridos": 14,
+        "gols_marcados": 0,
+        "gols_sofridos": 0,
         "titulos": 1,
     }
 
@@ -111,6 +117,7 @@ def test_resumo_da_carreira_lista_vazia_da_zeros_e_aproveitamento_none():
     assert resumo_da_carreira([], 1) == {
         "jogos": 0,
         "vitorias": 0,
+        "empates": 0,
         "derrotas": 0,
         "aproveitamento": None,
         "gols_marcados": 0,
@@ -151,8 +158,8 @@ def test_resumo_da_carreira_temporada_em_andamento_conta_jogos_sem_titulo():
 
     assert resumo["jogos"] == 5
     assert resumo["vitorias"] == 4
-    assert resumo["gols_marcados"] == 19
-    assert resumo["gols_sofridos"] == 15
+    assert resumo["gols_marcados"] == 0
+    assert resumo["gols_sofridos"] == 0
     assert resumo["aproveitamento"] == 80.0
     assert resumo["titulos"] == 1
 
@@ -173,6 +180,7 @@ def test_funcoes_nao_alteram_a_lista_recebida():
     historico = copy.deepcopy(HISTORICO)
 
     list(confrontos_do_time(historico, 1))
+    list(partidas_do_time(historico, 1))
     resumo_da_carreira(historico, 1)
 
     assert historico == HISTORICO
@@ -461,13 +469,17 @@ def test_funcoes_de_campanha_nao_alteram_o_que_recebem():
 
 
 def test_confronto_da_final_temporada_concluida():
-    """Temporada normal → os 5 campos da única partida da última fase."""
+    """Temporada de save antigo → os 5 campos da única partida da última
+    fase, mais o detalhe de jogo único (os gols eram de pênalti)."""
     assert confronto_da_final(HISTORICO[0]) == {
         "id_a": 4,
         "id_b": 1,
         "id_vencedor": 1,
         "gols_a": 3,
         "gols_b": 4,
+        "jogos": [],
+        "penaltis": [3, 4],
+        "jogo_unico": True,
     }
 
 
@@ -533,6 +545,7 @@ def test_confronto_da_final_empate_decidido_nos_penaltis_mantem_gols():
 
     assert confronto_da_final(temporada) == {
         "id_a": 3, "id_b": 7, "id_vencedor": 7, "gols_a": 4, "gols_b": 5,
+        "jogos": [], "penaltis": [4, 5], "jogo_unico": True,
     }
 
 
@@ -700,3 +713,134 @@ def test_pontos_na_temporada_nao_altera_as_fases():
     pontos_na_temporada(fases, 3)
 
     assert fases == original
+
+
+# --- Estatísticas por jogo e final com ida e volta (E-023-T7) ---
+
+# Temporada só com fases novas: time 1 campeão nos pênaltis.
+TEMPORADA_NOVA = {"temporada": 2028, "campeao": 1, "fases": [FASE_NOVA, FASE_FINAL]}
+
+
+def test_partidas_do_time_e_um_generator():
+    """`partidas_do_time` produz um jogo por vez (generator)."""
+    assert inspect.isgenerator(partidas_do_time([TEMPORADA_NOVA], 1))
+
+
+def test_partidas_do_time_fase_nova_da_dois_jogos_por_confronto():
+    """Ida e volta separados, gols do ponto de vista do time, como mandante
+    e como visitante; a vitória nos pênaltis não vira vitória no jogo."""
+    assert list(partidas_do_time([TEMPORADA_NOVA], 1)) == [
+        (2028, "Semifinal", 2, VITORIA, 2, 1),   # ida em casa
+        (2028, "Semifinal", 2, EMPATE, 1, 1),    # volta fora
+        (2028, "Final", 3, VITORIA, 2, 0),       # ida fora
+        (2028, "Final", 3, DERROTA, 1, 3),       # volta em casa
+    ]
+
+
+def test_partidas_do_time_fase_antiga_da_um_jogo_sem_gols():
+    """Confronto antigo = 1 jogo: vitória de quem passou, derrota de quem
+    caiu, 0 x 0 (os gols antigos eram de pênalti)."""
+    assert list(partidas_do_time(HISTORICO[:1], 1)) == [
+        (2026, "Semifinal", 2, VITORIA, 0, 0),
+        (2026, "Final", 4, VITORIA, 0, 0),
+    ]
+    assert list(partidas_do_time(HISTORICO[:1], 2)) == [
+        (2026, "Semifinal", 1, DERROTA, 0, 0),
+    ]
+
+
+def test_resumo_da_carreira_fase_nova_conta_empates_e_aproveitamento_por_pontos():
+    """Time 1: V, E, V, D → 7 de 12 pontos = 58.3%; gols só de partida."""
+    assert resumo_da_carreira([TEMPORADA_NOVA], 1) == {
+        "jogos": 4,
+        "vitorias": 2,
+        "empates": 1,
+        "derrotas": 1,
+        "aproveitamento": 58.3,
+        "gols_marcados": 6,
+        "gols_sofridos": 5,
+        "titulos": 1,
+    }
+
+
+def test_resumo_da_carreira_empates_e_arredondamento_para_cima():
+    """Time 3: E, E, D, V → 5 de 12 pontos = 41.7% (arredonda 41.66...)."""
+    resumo = resumo_da_carreira([TEMPORADA_NOVA], 3)
+
+    assert (resumo["vitorias"], resumo["empates"], resumo["derrotas"]) == (1, 2, 1)
+    assert resumo["aproveitamento"] == 41.7
+    assert (resumo["gols_marcados"], resumo["gols_sofridos"]) == (4, 4)
+    assert resumo["titulos"] == 0
+
+
+def test_resumo_da_carreira_mistura_fases_antigas_e_novas():
+    """Carreira de save antigo continuada no formato novo: 4 jogos antigos
+    (3 V, 1 D, sem gols) + 4 novos (2 V, 1 E, 1 D) → 16 de 24 pontos."""
+    resumo = resumo_da_carreira(HISTORICO + [TEMPORADA_NOVA], 1)
+
+    assert resumo == {
+        "jogos": 8,
+        "vitorias": 5,
+        "empates": 1,
+        "derrotas": 2,
+        "aproveitamento": 66.7,
+        "gols_marcados": 6,
+        "gols_sofridos": 5,
+        "titulos": 2,
+    }
+
+
+def test_resumo_da_carreira_so_empates_da_um_terco():
+    """Dois empates (decididos nos pênaltis) → 2 de 6 pontos = 33.3%."""
+    temporada = {"temporada": 2028, "campeao": None, "fases": [FASE_NOVA]}
+
+    resumo = resumo_da_carreira([temporada], 4)
+
+    assert (resumo["jogos"], resumo["empates"], resumo["aproveitamento"]) == (2, 2, 33.3)
+
+
+def test_confronto_da_final_nova_traz_jogos_e_penaltis():
+    """Final ida e volta: as 5 chaves de sempre (gols = agregado) + os 2
+    jogos, os pênaltis e `jogo_unico` False."""
+    assert confronto_da_final(TEMPORADA_NOVA) == {
+        "id_a": 3,
+        "id_b": 1,
+        "id_vencedor": 1,
+        "gols_a": 3,
+        "gols_b": 3,
+        "jogos": [[3, 1, 0, 2], [1, 3, 1, 3]],
+        "penaltis": [2, 4],
+        "jogo_unico": False,
+    }
+
+
+def test_confronto_da_final_nova_decidida_no_agregado_sem_penaltis():
+    """Final decidida no agregado → `"penaltis"` None."""
+    temporada = {
+        "temporada": 2029,
+        "campeao": 2,
+        "fases": [{
+            "nome_fase": "Final - Copa X",
+            "confrontos": [[1, 2, 2, 1, 3]],
+            "detalhes": [{"jogos": [[1, 2, 1, 1], [2, 1, 2, 0]], "penaltis": None}],
+        }],
+    }
+
+    final = confronto_da_final(temporada)
+
+    assert final["jogos"] == [[1, 2, 1, 1], [2, 1, 2, 0]]
+    assert final["penaltis"] is None
+    assert final["jogo_unico"] is False
+    assert (final["gols_a"], final["gols_b"]) == (1, 3)
+
+
+def test_confronto_da_final_nova_nao_expoe_a_temporada():
+    """Mexer nos jogos devolvidos não altera a temporada recebida."""
+    temporada = copy.deepcopy(TEMPORADA_NOVA)
+    original = copy.deepcopy(temporada)
+
+    final = confronto_da_final(temporada)
+    final["jogos"][0][2] = 99
+    final["penaltis"][0] = 99
+
+    assert temporada == original

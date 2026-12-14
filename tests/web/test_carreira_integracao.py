@@ -124,11 +124,12 @@ def _assert_estatisticas(html, temporadas, id_time):
     celulas = _celulas(html)
     assert celulas["Jogos"] == str(esperado["jogos"])
     assert celulas["Vitórias"] == str(esperado["vitorias"])
+    assert celulas["Empates"] == str(esperado["empates"])
     assert celulas["Derrotas"] == str(esperado["derrotas"])
     aproveitamento = "—" if esperado["aproveitamento"] is None else f"{esperado['aproveitamento']:.1f}%"
     assert celulas["Aproveitamento"] == aproveitamento
-    assert celulas["Gols de pênalti marcados"] == str(esperado["gols_marcados"])
-    assert celulas["Gols de pênalti sofridos"] == str(esperado["gols_sofridos"])
+    assert celulas["Gols marcados"] == str(esperado["gols_marcados"])
+    assert celulas["Gols sofridos"] == str(esperado["gols_sofridos"])
     assert celulas["Títulos na carreira"] == str(esperado["titulos"])
 
 
