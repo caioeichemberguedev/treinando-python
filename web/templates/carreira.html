@@ -38,6 +38,21 @@
                     <span class="placar-x">x</span>
                     <span class="time">{{ escudo(proximo_jogo.adversario, 48) }}{{ nome_time(proximo_jogo.adversario) }}</span>
                 </div>
+                {% set etapa = proximo_jogo.ida_e_volta %}
+                {% if etapa %}
+                    <p class="chips chips-ida-e-volta">
+                        <span class="chip chip-destaque">{{ etapa.rotulo }}</span>
+                        {% if etapa.em_casa is not none %}
+                            <span class="chip">{% if etapa.em_casa %}Em casa{% else %}Fora{% endif %}</span>
+                        {% endif %}
+                    </p>
+                    {% if etapa.ida %}
+                        <p class="resultado-ida">Ida: <span class="time">{{ escudo(etapa.ida.mandante, 20) }}{{ nome_time(etapa.ida.mandante) }}</span> {{ etapa.ida.gols_mandante }} x {{ etapa.ida.gols_visitante }} <span class="time">{{ escudo(etapa.ida.visitante, 20) }}{{ nome_time(etapa.ida.visitante) }}</span></p>
+                    {% endif %}
+                    {% if etapa.agregado %}
+                        <p class="resultado-agregado">Agregado empatado em {{ etapa.agregado.gols_jogador }} x {{ etapa.agregado.gols_adversario }}: a vaga sai nos pênaltis.</p>
+                    {% endif %}
+                {% endif %}
             {% elif proximo_jogo.situacao == "bye" %}
                 {% if proximo_jogo.progresso %}
                     <p class="chips"><span class="chip chip-acido">Fase {{ proximo_jogo.progresso.numero }} de {{ proximo_jogo.progresso.total }}</span></p>

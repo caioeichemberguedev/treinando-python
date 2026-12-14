@@ -1280,6 +1280,22 @@ def test_jogar_proxima_partida_sem_terceiro_jogo():
     assert len(jogos) == 2
 
 
+def test_mando_do_proximo_jogo_ida_do_time_a_e_volta_do_time_b():
+    a, b = _times("A", "B")
+    ida = Partida(a, b, 1, 0)
+
+    assert campeonato.mando_do_proximo_jogo((a, b), []) == (a, b)
+    assert campeonato.mando_do_proximo_jogo((a, b), [ida]) == (b, a)
+
+
+def test_mando_do_proximo_jogo_sem_terceiro_jogo():
+    a, b = _times("A", "B")
+    jogos = [Partida(a, b, 1, 0), Partida(b, a, 0, 0)]
+
+    with pytest.raises(ValueError):
+        campeonato.mando_do_proximo_jogo((a, b), jogos)
+
+
 def test_agregado_parcial_do_ponto_de_vista_do_time_a():
     a, b = _times("A", "B")
     ida, volta = Partida(a, b, 2, 1), Partida(b, a, 3, 0)

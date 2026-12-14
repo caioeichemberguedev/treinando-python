@@ -22,7 +22,12 @@ from typing import Annotated
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from campeonato import adversario_na_proxima_fase, numero_da_fase
+from campeonato import (
+    adversario_na_proxima_fase,
+    agregado_parcial,
+    mando_do_proximo_jogo,
+    numero_da_fase,
+)
 from estatisticas import (
     campanha_na_temporada,
     melhor_campanha,
@@ -40,6 +45,11 @@ _SEM_CARREIRA = (
     "Nenhuma carreira em andamento. Continue uma em "
     '"Carreiras salvas" ou comece um novo jogo.'
 )
+
+_ROTULOS_DOS_JOGOS = ("Jogo de ida", "Jogo de volta")
+"""Rótulo do próximo jogo do confronto, pelo número de jogos já disputados
+(os mesmos de `web/rotas/jogo.ROTULOS_DOS_JOGOS`; importar de lá daria
+import circular, porque `jogo.py` importa `progresso_da_fase` daqui)."""
 
 
 def _temporada_em_andamento(jogo: EstadoJogo) -> dict:
@@ -131,6 +141,55 @@ def progresso_da_fase(jogo: EstadoJogo, times_na_fase: int) -> dict | None:
     return {"numero": numero, "total": total}
 
 
+def _ida_e_volta_do_jogador(jogo: EstadoJogo, fase_atual: dict) -> dict:
+    """Etapa do confronto pendente do jogador (E-023), para o "Próximo
+    jogo": só existe com a fase montada, porque o mando sai do sorteio da
+    montagem (`confronto_pendente` já vem na ordem de mando).
+
+    Devolve `{"rotulo", "em_casa", "ida", "agregado"}`:
+    - 0 jogos → `"Jogo de ida"`, `em_casa` pelo mando, `ida`/`agregado` `None`;
+    - 1 jogo → `"Jogo de volta"`, `em_casa` pelo mando e `ida` = `{"mandante",
+      "visitante", "gols_mandante", "gols_visitante"}`;
+    - 2 jogos (agregado empatado, aguardando a disputa) → `"Pênaltis"`,
+      `em_casa` `None` e `agregado` = `{"gols_jogador", "gols_adversario"}`.
+
+    O mando vem de `campeonato.mando_do_proximo_jogo` (mesma regra do jogo
+    simulado). Só lê o estado.
+    """
+    pendente = fase_atual["confronto_pendente"]
+    partidas = fase_atual.get("partidas_jogador", [])
+
+    if len(partidas) >= 2:
+        gols_a, gols_b = agregado_parcial(partidas)
+        jogador_e_time_a = pendente[0] == jogo.time_escolhido
+        return {
+            "rotulo": "Pênaltis",
+            "em_casa": None,
+            "ida": None,
+            "agregado": {
+                "gols_jogador": gols_a if jogador_e_time_a else gols_b,
+                "gols_adversario": gols_b if jogador_e_time_a else gols_a,
+            },
+        }
+
+    mandante, _ = mando_do_proximo_jogo(pendente, partidas)
+    ida = None
+    if partidas:
+        partida_ida = partidas[0]
+        ida = {
+            "mandante": partida_ida.mandante,
+            "visitante": partida_ida.visitante,
+            "gols_mandante": partida_ida.gols_mandante,
+            "gols_visitante": partida_ida.gols_visitante,
+        }
+    return {
+        "rotulo": _ROTULOS_DOS_JOGOS[len(partidas)],
+        "em_casa": mandante == jogo.time_escolhido,
+        "ida": ida,
+        "agregado": None,
+    }
+
+
 def _proximo_jogo(jogo: EstadoJogo) -> dict:
     """Situação do bloco "Próximo jogo" do dashboard, como um dict para o
     template. `situacao` é uma de: `"encerrada"`, `"jogo"`, `"bye"` ou
@@ -142,7 +201,10 @@ def _proximo_jogo(jogo: EstadoJogo) -> dict:
     Ordem das verificações (decisão 8 do E-019):
     1. campeão coroado → temporada encerrada;
     2. fase com o confronto do jogador pendente → adversário do par
-       pendente;
+       pendente, com `"ida_e_volta"` (`_ida_e_volta_do_jogador`: ida ou
+       volta, em casa ou fora, placar da ida ou "Pênaltis", E-023). Na
+       previsão (fase ainda não montada) não há `"ida_e_volta"`: o mando
+       só existe depois do sorteio da montagem;
     3. senão calcula com `adversario_na_proxima_fase` sobre a lista que vai
        ser jogada: os `proximos` da fase atual (decidida, mas sem ter
        seguido) ou `jogo.classificados` (fase ainda não montada). Na web o
@@ -165,6 +227,7 @@ def _proximo_jogo(jogo: EstadoJogo) -> dict:
             "nome_fase": nome_fase_curto(fase_atual["nome_fase"]),
             "adversario": adversario,
             "progresso": progresso_da_fase(jogo, len(jogo.classificados)),
+            "ida_e_volta": _ida_e_volta_do_jogador(jogo, fase_atual),
         }
 
     lista = fase_atual["proximos"] if fase_atual is not None else jogo.classificados

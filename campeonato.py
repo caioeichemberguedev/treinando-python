@@ -576,11 +576,21 @@ def jogar_proxima_partida(pendente, partidas_jogadas, pesos, rng=None):
     confronto não tem 3º jogo. Não altera a lista recebida nem registra
     vitória/eliminação.
     """
+    mandante, visitante = mando_do_proximo_jogo(pendente, partidas_jogadas)
+    return simular_partida(mandante, visitante, pesos, rng)
+
+
+def mando_do_proximo_jogo(pendente, partidas_jogadas):
+    """`(mandante, visitante)` do PRÓXIMO jogo de um confronto ida e volta
+    (E-023): `pendente` = `(time_a, time_b)` na ordem de mando;
+    `partidas_jogadas` = `[]` → ida, `time_a` em casa; `[ida]` → volta,
+    `time_b` em casa. Com 2 ou mais jogos levanta `ValueError` — o
+    confronto não tem 3º jogo. Não altera os argumentos."""
     time_a, time_b = pendente
     if len(partidas_jogadas) == 0:
-        return simular_partida(time_a, time_b, pesos, rng)
+        return time_a, time_b
     if len(partidas_jogadas) == 1:
-        return simular_partida(time_b, time_a, pesos, rng)
+        return time_b, time_a
     raise ValueError("O confronto já teve a ida e a volta: não há outro jogo.")
 
 

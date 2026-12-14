@@ -23,6 +23,7 @@ import persistencia
 import web.estado as estado
 from campeonato import nome_da_fase
 from equipe import Equipe
+from partida import Partida
 from estatisticas import resumo_da_carreira
 from web.main import app
 
@@ -692,3 +693,132 @@ def test_temporada_encerrada_com_outro_campeao_tem_chip_sem_destaque_no_card():
     assert "Você foi campeão!" not in proximo
     assert re.search(r'<form method="post" action="[^"]*/campeao/continuar">', proximo)
     assert "Jogar próxima fase" not in html
+
+
+# --- Próximo jogo em ida e volta (E-023-T17) ------------------------------
+
+
+def _fase_montada():
+    """Novo jogo com a 1ª fase montada (o GET `/fase` monta e manda o
+    jogador para `/fase/partida`); devolve o jogo e o adversário."""
+    random.seed(11)
+    jogo = _novo_jogo()
+    client.get("/fase", follow_redirects=False)
+    assert jogo.fase_atual["confronto_pendente"] is not None
+    return jogo, _par_pendente_do_jogador(jogo)
+
+
+def test_antes_da_fase_montada_nao_mostra_ida_nem_mando():
+    _novo_jogo()
+
+    proximo = _secao(client.get("/carreira").text, "Próximo jogo")
+
+    assert "Jogo de ida" not in proximo
+    assert "Em casa" not in proximo
+    assert "Fora</span>" not in proximo
+    assert 'class="placar placar-proximo-jogo"' in proximo
+
+
+@pytest.mark.parametrize("jogador_manda_a_ida, mando", [(True, "Em casa"), (False, "Fora")])
+def test_fase_montada_sem_jogos_mostra_jogo_de_ida_e_o_mando(jogador_manda_a_ida, mando):
+    jogo, adversario = _fase_montada()
+    jogador = jogo.time_escolhido
+    jogo.fase_atual["confronto_pendente"] = (
+        (jogador, adversario) if jogador_manda_a_ida else (adversario, jogador)
+    )
+
+    proximo = _secao(client.get("/carreira").text, "Próximo jogo")
+
+    assert '<span class="chip chip-destaque">Jogo de ida</span>' in proximo
+    assert f'<span class="chip">{mando}</span>' in proximo
+    assert "Ida:" not in proximo
+    assert "Pênaltis" not in proximo
+
+
+def test_depois_da_ida_mostra_jogo_de_volta_mando_e_placar_da_ida():
+    jogo, _ = _fase_montada()
+    assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+    time_a, time_b = jogo.fase_atual["confronto_pendente"]
+    ida = jogo.fase_atual["partidas_jogador"][0]
+    mando = "Em casa" if time_b == jogo.time_escolhido else "Fora"
+
+    proximo = _secao(client.get("/carreira").text, "Próximo jogo")
+
+    assert '<span class="chip chip-destaque">Jogo de volta</span>' in proximo
+    assert f'<span class="chip">{mando}</span>' in proximo
+    resultado = proximo.split('<p class="resultado-ida">', 1)[1].split("</p>", 1)[0]
+    assert resultado.startswith("Ida: ")
+    assert f"</span> {ida.gols_mandante} x {ida.gols_visitante} <span" in resultado
+    # O mandante da ida (time_a) vem primeiro.
+    assert resultado.index(time_a.nome) < resultado.index(time_b.nome)
+
+
+def test_ida_e_volta_jogadas_com_agregado_empatado_mostra_penaltis():
+    jogo, adversario = _fase_montada()
+    time_a, time_b = jogo.fase_atual["confronto_pendente"]
+    jogo.fase_atual["partidas_jogador"] = [Partida(time_a, time_b, 2, 1), Partida(time_b, time_a, 1, 0)]
+
+    proximo = _secao(client.get("/carreira").text, "Próximo jogo")
+
+    assert '<span class="chip chip-destaque">Pênaltis</span>' in proximo
+    assert "Em casa" not in proximo
+    assert "Fora</span>" not in proximo
+    assert 'class="resultado-ida"' not in proximo
+    assert "Agregado empatado em 2 x 2: a vaga sai nos pênaltis." in proximo
+    _assert_mostra_so_o_adversario(proximo, jogo, adversario)
+
+
+def test_get_carreira_com_a_ida_jogada_nao_altera_a_fase_nem_grava():
+    jogo, _ = _fase_montada()
+    client.post("/fase/partida/jogar", follow_redirects=False)
+    caminho = Path(persistencia._caminho_save(jogo.nome_save))
+    bytes_antes = caminho.read_bytes()
+    pendente_antes = jogo.fase_atual["confronto_pendente"]
+    partidas_antes = list(jogo.fase_atual["partidas_jogador"])
+    fases_antes = list(jogo.fases_da_temporada)
+
+    client.get("/carreira")
+    client.get("/carreira")
+
+    assert jogo.fase_atual["confronto_pendente"] == pendente_antes
+    assert jogo.fase_atual["partidas_jogador"] == partidas_antes
+    assert jogo.disputa_penaltis is None
+    assert jogo.fases_da_temporada == fases_antes
+    assert caminho.read_bytes() == bytes_antes
+
+
+@pytest.mark.parametrize("jogador_manda_a_ida, mando_na_volta", [(True, "Fora"), (False, "Em casa")])
+def test_volta_inverte_o_mando_e_mostra_a_ida_com_o_mandante_primeiro(jogador_manda_a_ida, mando_na_volta):
+    jogo, adversario = _fase_montada()
+    jogador = jogo.time_escolhido
+    time_a, time_b = (jogador, adversario) if jogador_manda_a_ida else (adversario, jogador)
+    jogo.fase_atual["confronto_pendente"] = (time_a, time_b)
+    jogo.fase_atual["partidas_jogador"] = [Partida(time_a, time_b, 3, 1)]
+
+    proximo = _secao(client.get("/carreira").text, "Próximo jogo")
+
+    assert '<span class="chip chip-destaque">Jogo de volta</span>' in proximo
+    assert f'<span class="chip">{mando_na_volta}</span>' in proximo
+    resultado = proximo.split('<p class="resultado-ida">', 1)[1].split("</p>", 1)[0]
+    assert "</span> 3 x 1 <span" in resultado
+    assert resultado.index(time_a.nome) < resultado.index(time_b.nome)
+    assert "Pênaltis" not in proximo
+
+
+def test_placar_da_ida_usa_o_nome_editado_pelo_adm():
+    jogo, _ = _fase_montada()
+    jogador = jogo.time_escolhido
+    # Rival com id do catálogo e um nome "velho" em memória (Equipe criada
+    # antes da edição do adm): a tela deve resolver o nome pelo id.
+    nome_antigo = "Nome Velho Em Memoria"
+    adversario = Equipe(nome_antigo, id=ID_C)
+    jogo.fase_atual["confronto_pendente"] = (adversario, jogador)
+    jogo.fase_atual["partidas_jogador"] = [Partida(adversario, jogador, 0, 0)]
+    catalogo.salvar_time_no_catalogo(ID_C, "Rival Editado Adm", ["#112233"])
+    catalogo.limpar_cache()
+
+    proximo = _secao(client.get("/carreira").text, "Próximo jogo")
+
+    resultado = proximo.split('<p class="resultado-ida">', 1)[1].split("</p>", 1)[0]
+    assert "Rival Editado Adm" in resultado
+    assert nome_antigo not in resultado
