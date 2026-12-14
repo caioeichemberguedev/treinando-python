@@ -87,7 +87,7 @@ def _salvar_que_falha(vezes_falhando, chamadas):
     """`salvar_jogo` falso: levanta `SaveTravado` nas primeiras
     `vezes_falhando` chamadas (None = sempre) e registra todas.
     """
-    def salvar(*args):
+    def salvar(*args, **kwargs):
         chamadas.append(args)
         if vezes_falhando is None or len(chamadas) <= vezes_falhando:
             raise persistencia.SaveTravado(persistencia.MENSAGEM_SAVE_TRAVADO)
@@ -136,7 +136,7 @@ def test_novo_jogo_com_save_travado_e_sair_nao_comeca_a_temporada(monkeypatch, t
     monkeypatch.setattr(menu, "gerar_nome_save", lambda: NOME_SAVE)
     temporadas = []
     monkeypatch.setattr(menu, "rodar_temporada", lambda *args: temporadas.append(args))
-    entradas = iter(["sair"])
+    entradas = iter(["s", "sair"])  # "s" = pesos padrão (E-023)
     monkeypatch.setattr("builtins.input", lambda _mensagem="": next(entradas))
 
     menu.novo_jogo({CAMPEONATO: times})

@@ -1,7 +1,7 @@
 import random
 
 from estatisticas import pontos_na_temporada
-from partida import Partida, simular_partida
+from partida import Partida, Pesos, simular_partida
 from penaltis import disputa_penaltis
 
 NOMES_FASE = {
@@ -74,7 +74,99 @@ def unificar_time_escolhido(time_escolhido, times):
     return [time_escolhido if time == time_escolhido else time for time in times]
 
 
-def gerar_rodadas(classificados, time_escolhido=None, campeonato=""):
+def _registrar_resultado(confronto):
+    """Soma vitória/eliminação (finanças e fãs) de um confronto decidido."""
+    time_a, time_b, vencedor = confronto[:3]
+    perdedor = time_b if vencedor == time_a else time_a
+    vencedor.registrar_vitoria()
+    perdedor.registrar_eliminacao()
+
+
+def _texto_do_jogo(rotulo, partida):
+    """`Jogo de ida: A 2 x 1 B` (mandante primeiro)."""
+    return (
+        f"{rotulo}: {partida.mandante} {partida.gols_mandante} x "
+        f"{partida.gols_visitante} {partida.visitante}"
+    )
+
+
+def _quer_sair(mensagem):
+    """Pergunta ENTER/'sair' no meio do confronto do jogador; True = sair."""
+    escolha = input(mensagem).strip().lower()
+    if escolha == "sair":
+        print("\nProgresso salvo! Use 'Carregar jogo' no menu para continuar depois.")
+        return True
+    return False
+
+
+def _jogar_confronto_do_jogador(
+    nome_fase, pendente, time_escolhido, pesos, bots, partidas, ao_gravar_fase_parcial
+):
+    """Joga (ou termina, se `partidas` já traz a ida/volta de um save) o
+    confronto do jogador: ida, volta, agregado e, se empatar, pênaltis
+    interativos. Só placar final, sem relógio.
+
+    `pendente` = `(time_a, time_b)` na ordem de mando; `bots` = tuplas de 6
+    dos outros confrontos da fase (já decididos), usadas para montar a fase
+    parcial passada a `ao_gravar_fase_parcial` ao fim da ida e da volta
+    empatada. Devolve a tupla de 6, ou `None` se o jogador digitou 'sair'
+    entre os jogos (a fase parcial já foi gravada).
+    """
+    time_a, time_b = pendente
+    partidas = list(partidas)
+
+    def gravar():
+        if ao_gravar_fase_parcial is not None:
+            ao_gravar_fase_parcial(montar_fase_parcial(nome_fase, bots, pendente, partidas))
+
+    print(f"\n=== {nome_fase} ===")
+    print(f" {time_a}  x  {time_b}  (ida na casa de {time_a}, volta na casa de {time_b})")
+
+    if partidas:
+        print(_texto_do_jogo("Jogo de ida (já disputado)", partidas[0]))
+    else:
+        partidas.append(simular_partida(time_a, time_b, pesos))
+        print(_texto_do_jogo("Jogo de ida", partidas[0]))
+        gravar()
+
+    volta_ja_salva = len(partidas) == 2
+    if volta_ja_salva:
+        print(_texto_do_jogo("Jogo de volta (já disputado)", partidas[1]))
+    else:
+        if _quer_sair("\nENTER para o jogo de volta, ou digite 'sair' para voltar ao menu: "):
+            return None
+        partidas.append(simular_partida(time_b, time_a, pesos))
+        print(_texto_do_jogo("Jogo de volta", partidas[1]))
+
+    ida, volta = partidas
+    gols_a, gols_b = agregado_do_confronto(ida, volta)
+    print(f"Agregado: {time_a} {gols_a} x {gols_b} {time_b}")
+
+    penaltis = None
+    if gols_a == gols_b:
+        print("Agregado empatado: decisão nos pênaltis!")
+        if not volta_ja_salva:
+            gravar()
+        if _quer_sair("ENTER para os pênaltis, ou digite 'sair' para voltar ao menu: "):
+            return None
+        if time_a == time_escolhido:
+            _, pen_a, pen_b = disputa_penaltis(time_a, time_b, interativo=True)
+        else:
+            _, pen_b, pen_a = disputa_penaltis(time_b, time_a, interativo=True)
+        penaltis = (pen_a, pen_b)
+
+    return confronto_ida_e_volta(time_a, time_b, ida, volta, penaltis)
+
+
+def gerar_rodadas(
+    classificados,
+    time_escolhido=None,
+    campeonato="",
+    pesos=None,
+    fases_da_temporada=None,
+    fase_parcial=None,
+    ao_gravar_fase_parcial=None,
+):
     """Gera as rodadas eliminatórias uma a uma (lazy), até sobrar um campeão.
 
     `classificados` já deve estar na ordem do chaveamento (embaralhada para um
@@ -82,52 +174,80 @@ def gerar_rodadas(classificados, time_escolhido=None, campeonato=""):
     itens são objetos `Equipe` — cada vitória/eliminação atualiza finanças e
     fãs da equipe envolvida.
     Cada rodada produzida é uma tupla (nome_fase, confrontos, proximos), em que
-    `confrontos` é uma lista de tuplas (time_a, time_b, vencedor, gols_a, gols_b)
-    e `proximos` é a lista de times que avançam para a próxima fase (usada para
-    salvar o progresso do jogo).
-    Confrontos com `time_escolhido` são decididos por pênaltis interativos; os
-    demais (sem jogador humano) são simulados automaticamente pelo mesmo modelo.
+    `confrontos` é uma lista de tuplas de 6 (time_a, time_b, vencedor, gols_a,
+    gols_b, detalhe) — ida e volta, E-023, gols = agregado — e `proximos` é
+    a lista de times que avançam para a próxima fase (usada para salvar o
+    progresso do jogo).
+
+    Todo confronto tem 2 jogos (`simular_partida` com `pesos`; `None` =
+    `Pesos()`); mando por `decidir_mando` (sorteio, ou campanha na final,
+    calculada sobre `fases_da_temporada` — fases já jogadas antes — mais as
+    fases geradas aqui). Os confrontos dos outros são simulados primeiro;
+    depois o do jogador imprime ida, volta e agregado e só vai aos pênaltis
+    interativos no empate.
+
+    Jogo de ida salvo (E-023): `ao_gravar_fase_parcial(fase_parcial)` é
+    chamado ao fim da ida e da volta empatada do jogador; `fase_parcial`
+    (de um save) retoma a PRIMEIRA fase por `retomar_fase_parcial`, sem
+    resimular os outros nem somar finanças/fãs de novo. Se o jogador
+    digitar 'sair' entre os jogos, o generator termina sem produzir a fase.
     """
     classificados = list(classificados)
+    pesos = pesos if pesos is not None else Pesos()
+    fases_jogadas = list(fases_da_temporada or [])
 
     while len(classificados) > 1:
-        proxima_fase = []
+        eh_final = eh_fase_final(classificados)
+        jogaveis = list(classificados)
+        avanca_direto = _separar_bye(jogaveis)
+        pares = [(jogaveis[i], jogaveis[i + 1]) for i in range(0, len(jogaveis), 2)]
+
+        partidas_do_jogador = []
+        if fase_parcial is not None:
+            nome_fase, bots, pendente, _, partidas_do_jogador = retomar_fase_parcial(
+                classificados, fase_parcial
+            )
+            fase_parcial = None  # só vale para a primeira fase
+            por_par = {frozenset((c[0].id, c[1].id)): c for c in bots}
+        else:
+            nome_fase = nome_da_fase(len(jogaveis) // 2)
+            if campeonato:
+                nome_fase = f"{nome_fase} - {campeonato}"
+            pendente = None
+            bots = []
+            por_par = {}
+            for time_x, time_y in pares:
+                if time_escolhido in (time_x, time_y):
+                    pendente = decidir_mando(time_x, time_y, eh_final, fases_jogadas)
+                    continue
+                time_a, time_b = decidir_mando(time_x, time_y, eh_final, fases_jogadas)
+                confronto = simular_confronto(time_a, time_b, pesos)
+                _registrar_resultado(confronto)
+                bots.append(confronto)
+                por_par[frozenset((time_x.id, time_y.id))] = confronto
+
+        confronto_jogador = None
+        if pendente is not None:
+            confronto_jogador = _jogar_confronto_do_jogador(
+                nome_fase, pendente, time_escolhido, pesos, bots,
+                partidas_do_jogador, ao_gravar_fase_parcial,
+            )
+            if confronto_jogador is None:
+                return
+            _registrar_resultado(confronto_jogador)
+
+        # Confrontos e proximos na ordem do chaveamento (bye no fim).
         confrontos = []
-
-        # Se o número de times for ímpar, o último avança direto (bye).
-        avanca_direto = None
-        if len(classificados) % 2 != 0:
-            avanca_direto = classificados[-1]
-            classificados = classificados[:-1]
-
-        nome_fase = nome_da_fase(len(classificados) // 2)
-        if campeonato:
-            nome_fase = f"{nome_fase} - {campeonato}"
-
-        for i in range(0, len(classificados), 2):
-            time_a, time_b = classificados[i], classificados[i + 1]
-
-            if time_escolhido in (time_a, time_b):
-                adversario = time_b if time_a == time_escolhido else time_a
-                print(f"\n=== {nome_fase} ===")
-                print(f" {time_escolhido}  x  {adversario}")
-                if time_a == time_escolhido:
-                    vencedor, gols_a, gols_b = disputa_penaltis(time_a, time_b, interativo=True)
-                else:
-                    vencedor, gols_b, gols_a = disputa_penaltis(time_b, time_a, interativo=True)
+        for time_x, time_y in pares:
+            if time_escolhido in (time_x, time_y) and confronto_jogador is not None:
+                confrontos.append(confronto_jogador)
             else:
-                vencedor, gols_a, gols_b = disputa_penaltis(time_a, time_b, interativo=False)
-
-            perdedor = time_b if vencedor == time_a else time_a
-            vencedor.registrar_vitoria()
-            perdedor.registrar_eliminacao()
-
-            confrontos.append((time_a, time_b, vencedor, gols_a, gols_b))
-            proxima_fase.append(vencedor)
-
+                confrontos.append(por_par[frozenset((time_x.id, time_y.id))])
+        proxima_fase = [confronto[2] for confronto in confrontos]
         if avanca_direto is not None:
             proxima_fase.append(avanca_direto)
 
+        fases_jogadas.append(registro_da_fase(nome_fase, confrontos))
         yield nome_fase, confrontos, list(proxima_fase)
         classificados = proxima_fase
 

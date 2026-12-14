@@ -2,6 +2,7 @@ import os
 
 from catalogo import nome_para_exibir
 from cores import COR_TXT
+from partida import PESO_MAXIMO, PESO_MINIMO, Pesos
 from campeonato import (
     gerar_rodadas,
     exibir_rodada,
@@ -57,6 +58,27 @@ def escolher_time(times):
         )
     escolha = escolher_numero("> ", 1, len(times))
     return times[escolha - 1]
+
+
+def escolher_pesos():
+    """Pergunta se a carreira usa os pesos padrão (equilibrado) do motor de
+    partida; com "n", pede os 4 pesos (0 a 10). ENTER vale "s".
+    """
+    while True:
+        resposta = input("Usar pesos padrão (equilibrado)? (s/n): ").strip().lower()
+        if resposta in ("", "s"):
+            return Pesos()
+        if resposta == "n":
+            break
+        print(COR_TXT.ERRO, "Responda 's' ou 'n'.", COR_TXT.NORMAL)
+
+    faixa = f"({PESO_MINIMO} a {PESO_MAXIMO})"
+    return Pesos(
+        forca=escolher_valor(f"Peso da força {faixa}: ", PESO_MINIMO, PESO_MAXIMO),
+        financas=escolher_valor(f"Peso das finanças {faixa}: ", PESO_MINIMO, PESO_MAXIMO),
+        torcida=escolher_valor(f"Peso da torcida {faixa}: ", PESO_MINIMO, PESO_MAXIMO),
+        mando=escolher_valor(f"Peso do mando de campo {faixa}: ", PESO_MINIMO, PESO_MAXIMO),
+    )
 
 
 def _confrontos_com_nomes(confrontos):
@@ -168,14 +190,14 @@ def menu_pos_temporada(campeonato, temporada, campeao, historico):
             print(COR_TXT.ERRO, "Opção inválida.", COR_TXT.NORMAL)
 
 
-def _salvar_com_retentativa(*args) -> bool:
-    """Chama `salvar_jogo(*args)`; se o save estiver travado, avisa e deixa o
+def _salvar_com_retentativa(*args, **kwargs) -> bool:
+    """Chama `salvar_jogo(*args, **kwargs)`; se o save estiver travado, avisa e deixa o
     jogador tentar de novo (ENTER, sem limite) ou desistir ('sair').
     Retorna True se gravou, False se o jogador desistiu.
     """
     while True:
         try:
-            salvar_jogo(*args)
+            salvar_jogo(*args, **kwargs)
             return True
         except SaveTravado:
             print(COR_TXT.ERRO, MENSAGEM_SAVE_TRAVADO, COR_TXT.NORMAL)
@@ -188,31 +210,69 @@ def _salvar_com_retentativa(*args) -> bool:
 
 
 def rodar_temporada(
-    nome_save, campeonato, time_escolhido, temporada, classificados, times, historico=None, fases_da_temporada=None
+    nome_save,
+    campeonato,
+    time_escolhido,
+    temporada,
+    classificados,
+    times,
+    historico=None,
+    fases_da_temporada=None,
+    pesos=None,
+    fase_parcial=None,
 ):
     """Joga a temporada fase a fase, gravando o retrato da carreira a cada
     fase fechada. `fases_da_temporada` = fases já jogadas desta temporada
     antes de carregar o save (mesmo formato de `historico[i]["fases"]`,
     E-014); as fases jogadas agora são somadas a elas.
+
+    `pesos` = pesos do motor de partida da carreira (`None` = `Pesos()`),
+    passados a toda gravação e à próxima temporada. `fase_parcial` = jogo
+    de ida salvo (E-023): a primeira fase continua dali. Ao fim da ida e da
+    volta empatada do jogador o retrato é gravado com a fase parcial; ao
+    fechar a fase, gravado sem ela (apaga a anterior).
     """
     historico = historico or []
     fases_da_temporada = list(fases_da_temporada or [])
+    pesos = pesos if pesos is not None else Pesos()
 
     if classificados is None:
         fases_da_temporada = []  # temporada recém-sorteada não tem fases jogadas
+        fase_parcial = None
         if len(times) < 2:
             print(COR_TXT.ERRO, "Esse campeonato não tem equipes suficientes para a nova temporada.", COR_TXT.NORMAL)
             return
         classificados = sortear_classificados(times)
-        if not _salvar_com_retentativa(nome_save, campeonato, time_escolhido, temporada, classificados, historico):
+        if not _salvar_com_retentativa(
+            nome_save, campeonato, time_escolhido, temporada, classificados, historico, pesos=pesos
+        ):
             return
+
+    # Lista da fase em jogo: é ela que vai para o save junto da fase parcial.
+    classificados_da_fase = classificados
+
+    def gravar_fase_parcial(parcial):
+        # Se o jogador desistir de salvar (save travado), o jogo segue em memória.
+        _salvar_com_retentativa(
+            nome_save, campeonato, time_escolhido, temporada, classificados_da_fase, historico,
+            list(fases_da_temporada), pesos=pesos, fase_parcial=parcial,
+        )
 
     os.system('cls')
     print("Campeonato:", campeonato)
     print("Temporada:", temporada)
     print("Seu time:", time_escolhido)
 
-    for nome_fase, confrontos, proximos in gerar_rodadas(classificados, time_escolhido, campeonato):
+    rodadas = gerar_rodadas(
+        classificados,
+        time_escolhido,
+        campeonato,
+        pesos=pesos,
+        fases_da_temporada=fases_da_temporada,
+        fase_parcial=fase_parcial,
+        ao_gravar_fase_parcial=gravar_fase_parcial,
+    )
+    for nome_fase, confrontos, proximos in rodadas:
         exibir_rodada(nome_fase, confrontos)
         fases_da_temporada.append(registro_da_fase(nome_fase, confrontos))
 
@@ -232,15 +292,22 @@ def rodar_temporada(
             }]
 
             proxima_temporada = temporada + 1
-            if not _salvar_com_retentativa(nome_save, campeonato, time_escolhido, proxima_temporada, None, historico):
+            if not _salvar_com_retentativa(
+                nome_save, campeonato, time_escolhido, proxima_temporada, None, historico, pesos=pesos
+            ):
                 return
 
             if menu_pos_temporada(campeonato, temporada, campeao.nome, historico):
-                rodar_temporada(nome_save, campeonato, time_escolhido, proxima_temporada, None, times, historico)
+                rodar_temporada(
+                    nome_save, campeonato, time_escolhido, proxima_temporada, None, times, historico, None, pesos
+                )
             return
 
+        # Fase fechada: o retrato vai sem fase parcial (apaga a gravada).
+        classificados_da_fase = proximos
         if not _salvar_com_retentativa(
-            nome_save, campeonato, time_escolhido, temporada, proximos, historico, list(fases_da_temporada)
+            nome_save, campeonato, time_escolhido, temporada, proximos, historico, list(fases_da_temporada),
+            pesos=pesos,
         ):
             return
 
@@ -259,13 +326,14 @@ def novo_jogo(equipes):
         return
 
     time_escolhido = escolher_time(times)
+    pesos = escolher_pesos()
     temporada = 2026
     classificados = sortear_classificados(times)
     nome_save = gerar_nome_save()
-    if not _salvar_com_retentativa(nome_save, campeonato, time_escolhido, temporada, classificados):
+    if not _salvar_com_retentativa(nome_save, campeonato, time_escolhido, temporada, classificados, pesos=pesos):
         return
     print(COR_TXT.SUCESSO, f"Nova carreira criada: {nome_save}", COR_TXT.NORMAL)
-    rodar_temporada(nome_save, campeonato, time_escolhido, temporada, classificados, times)
+    rodar_temporada(nome_save, campeonato, time_escolhido, temporada, classificados, times, [], [], pesos)
 
 
 def carregar_jogo(equipes):
@@ -288,6 +356,8 @@ def carregar_jogo(equipes):
         times,
         historico,
         dados.get("fases_da_temporada", []),
+        dados.get("pesos"),
+        dados.get("fase_parcial"),
     )
 
 

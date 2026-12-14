@@ -125,8 +125,10 @@ def _continuar_pela_tela_de_saves(cliente, nome_save):
 
 def _criar_carreira_pelo_terminal_e_sair_no_meio(monkeypatch):
     """Novo jogo no terminal ("1" para tudo) e "sair" depois das oitavas."""
+    # E-023: "s" = pesos padrão; "sair" só entre fases (não entre ida e volta).
     monkeypatch.setattr(
-        "builtins.input", lambda mensagem="": "sair" if "sair" in mensagem else "1"
+        "builtins.input",
+        lambda mensagem="": "s" if "(s/n)" in mensagem else ("sair" if "próxima fase" in mensagem else "1"),
     )
     menu.novo_jogo(persistencia.carregar_equipes())
     saves = persistencia.listar_saves()

@@ -1,7 +1,11 @@
+import random
+
 import pytest
 
 import menu
+import persistencia
 from equipe import Equipe
+from partida import Pesos
 
 
 def _simular_teclado(monkeypatch, respostas):
@@ -99,7 +103,7 @@ def test_rodar_temporada_grava_historico_com_ids(monkeypatch):
     times de cada confronto pelo `id` (int), não pelo nome.
     """
     chamadas = []
-    monkeypatch.setattr(menu, "salvar_jogo", lambda *args: chamadas.append(args))
+    monkeypatch.setattr(menu, "salvar_jogo", lambda *args, **kwargs: chamadas.append(args))
     monkeypatch.setattr(menu, "menu_pos_temporada", lambda *args: False)
     monkeypatch.setattr(menu.os, "system", lambda comando: 0)
     monkeypatch.setattr("builtins.input", lambda _mensagem="": "1")
@@ -117,13 +121,15 @@ def test_rodar_temporada_grava_historico_com_ids(monkeypatch):
         for confronto in fase["confrontos"]:
             assert len(confronto) == 5
             assert all(type(valor) is int for valor in confronto)
-    assert temporada_info["fases"][-1]["confrontos"][0][:2] == [901, 902]
+    # A ordem do par é a do mando (sorteado na final sem campanha).
+    assert set(temporada_info["fases"][-1]["confrontos"][0][:2]) == {901, 902}
 
 
 def _rodar_com_espiao(monkeypatch, *args):
     """Roda `menu.rodar_temporada(*args)` com `salvar_jogo` trocado por um
-    espião (`*args`, como no teste acima) e o `input` sempre "1". Devolve
-    as chamadas de gravação e os históricos vistos no fim da temporada.
+    espião e o `input` sempre "1". Devolve as chamadas de gravação (só os
+    argumentos posicionais, sem as gravações de fase parcial do E-023) e
+    os históricos vistos no fim da temporada.
     """
     chamadas = []
     historicos = []
@@ -132,7 +138,11 @@ def _rodar_com_espiao(monkeypatch, *args):
         historicos.append(historico)
         return False
 
-    monkeypatch.setattr(menu, "salvar_jogo", lambda *a: chamadas.append(a))
+    def espiao(*a, **kwargs):
+        if kwargs.get("fase_parcial") is None:
+            chamadas.append(a)
+
+    monkeypatch.setattr(menu, "salvar_jogo", espiao)
     monkeypatch.setattr(menu, "menu_pos_temporada", fim_de_temporada)
     monkeypatch.setattr(menu.os, "system", lambda comando: 0)
     monkeypatch.setattr("builtins.input", lambda _mensagem="": "1")
@@ -248,7 +258,9 @@ def test_save_travado_no_meio_repete_a_gravacao_com_as_fases(monkeypatch):
     chamadas = []
     falhas = [1]
 
-    def salvar_travando_uma_vez(*args):
+    def salvar_travando_uma_vez(*args, **kwargs):
+        if kwargs.get("fase_parcial") is not None:
+            return
         chamadas.append(args)
         if len(args) == 7 and falhas[0] > 0:
             falhas[0] -= 1
@@ -353,3 +365,229 @@ def test_exibicoes_com_id_desconhecido_mostram_time_numerado(monkeypatch, capsys
     assert "2026: Time #999" in saida
     assert "Time #999: 1 título(s)" in saida
     assert "Vice-campeão: São Paulo" in saida
+
+
+# --- Ida e volta no terminal (E-023-T10) ---
+
+
+def test_escolher_pesos_padrao_com_s_ou_enter(monkeypatch):
+    _simular_teclado(monkeypatch, ["s", ""])
+
+    assert menu.escolher_pesos() == Pesos()
+    assert menu.escolher_pesos() == Pesos()
+
+
+def test_escolher_pesos_personalizados_e_resposta_invalida(monkeypatch, capsys):
+    _simular_teclado(monkeypatch, ["talvez", "n", "8", "11", "0", "3", "10"])
+
+    assert menu.escolher_pesos() == Pesos(forca=8, financas=0, torcida=3, mando=10)
+    saida = capsys.readouterr().out
+    assert "Responda 's' ou 'n'." in saida
+    assert "entre 0 e 10" in saida
+
+
+def test_novo_jogo_grava_e_repassa_os_pesos_escolhidos(monkeypatch):
+    times = _quatro_times()
+    temporadas = []
+    monkeypatch.setattr(menu, "escolher_campeonato", lambda equipes: "Campeonato Teste")
+    monkeypatch.setattr(menu, "escolher_time", lambda lista: lista[0])
+    monkeypatch.setattr(menu, "rodar_temporada", lambda *args: temporadas.append(args))
+    _simular_teclado(monkeypatch, ["n", "1", "2", "3", "4"])
+
+    menu.novo_jogo({"Campeonato Teste": times})
+
+    esperado = Pesos(forca=1, financas=2, torcida=3, mando=4)
+    nome_save = temporadas[0][0]
+    assert persistencia.carregar_jogo_salvo(nome_save)["pesos"] == esperado
+    assert temporadas[0][8] == esperado
+
+
+def _input_por_trecho(monkeypatch, respostas, padrao="1"):
+    """`input` que responde `respostas[trecho]` quando o trecho aparece na
+    pergunta (o primeiro que bater) e `padrao` no resto. Guarda as perguntas."""
+    perguntas = []
+
+    def responder(mensagem=""):
+        perguntas.append(mensagem)
+        for trecho, resposta in respostas.items():
+            if trecho in mensagem:
+                return resposta
+        return padrao
+
+    monkeypatch.setattr("builtins.input", responder)
+    return perguntas
+
+
+def _carregar_pelo_menu(monkeypatch, nome_save, times):
+    monkeypatch.setattr(menu, "escolher_save", lambda acao: nome_save)
+    menu.carregar_jogo({"Campeonato Teste": times})
+
+
+@pytest.fixture
+def terminal_real(monkeypatch):
+    """Grava de verdade (em `tmp_path`, via conftest), sem limpar a tela e
+    sem abrir o menu de fim de temporada."""
+    monkeypatch.setattr(menu.os, "system", lambda comando: 0)
+    monkeypatch.setattr(menu, "menu_pos_temporada", lambda *args: False)
+
+
+def _financas(times, ids):
+    return {t.id: (t.financas, t.fas) for t in times if t.id in ids}
+
+
+def test_ida_salva_e_retomada_continua_na_volta(monkeypatch, capsys, terminal_real):
+    random.seed(10)
+    times = _quatro_times()
+    nome = persistencia.gerar_nome_save()
+    pesos = Pesos(forca=2, financas=4, torcida=6, mando=9)
+    _input_por_trecho(monkeypatch, {"jogo de volta": "sair"})
+
+    menu.rodar_temporada(nome, "Campeonato Teste", times[0], 2026, list(times), times, [], [], pesos)
+
+    depois_da_ida = persistencia.carregar_jogo_salvo(nome)
+    parcial = depois_da_ida["fase_parcial"]
+    assert parcial is not None and parcial["pendente"]["volta"] is None
+    assert depois_da_ida["pesos"] == pesos
+    assert depois_da_ida["fases_da_temporada"] == []
+    assert [t.id for t in depois_da_ida["classificados"]] == [t.id for t in times]
+    ids_bots = {times[2].id, times[3].id}
+    financas_bots = _financas(depois_da_ida["classificados"], ids_bots)
+    capsys.readouterr()
+
+    _input_por_trecho(monkeypatch, {"próxima fase": "sair"}, padrao="")
+    _carregar_pelo_menu(monkeypatch, nome, times)
+
+    saida = capsys.readouterr().out
+    assert "Jogo de ida (já disputado)" in saida
+    assert "Jogo de volta:" in saida
+    assert "Jogo de ida:" not in saida
+    fechada = persistencia.carregar_jogo_salvo(nome)
+    assert fechada["fase_parcial"] is None
+    assert fechada["pesos"] == pesos
+    (semi,) = fechada["fases_da_temporada"]
+    assert len(semi["detalhes"]) == 2
+    bots = [c for c in semi["confrontos"] if set(c[:2]) == ids_bots]
+    assert bots == parcial["confrontos"]
+    vencedor_bot = next(t for t in fechada["classificados"] if t.id in ids_bots)
+    assert _financas([vencedor_bot], ids_bots) == {vencedor_bot.id: financas_bots[vencedor_bot.id]}
+
+    _input_por_trecho(monkeypatch, {}, padrao="")
+    _carregar_pelo_menu(monkeypatch, nome, times)
+
+    final = persistencia.carregar_jogo_salvo(nome)
+    assert final["temporada"] == 2027 and final["fase_parcial"] is None
+    assert final["pesos"] == pesos
+    fases = final["historico"][-1]["fases"]
+    assert [len(f["confrontos"]) for f in fases] == [2, 1]
+    assert all("detalhes" in f for f in fases)
+
+
+def test_retomar_ida_nao_soma_financas_dos_bots_em_dobro(monkeypatch, terminal_real):
+    """Os bots da fase (já somados no retrato da ida) ficam iguais depois
+    de retomar a volta: o retrato ao fechar a fase traz os mesmos valores."""
+    random.seed(4)
+    times = _quatro_times()
+    nome = persistencia.gerar_nome_save()
+    _input_por_trecho(monkeypatch, {"jogo de volta": "sair"})
+    menu.rodar_temporada(nome, "Campeonato Teste", times[0], 2026, list(times), times, [], [], Pesos())
+    antes = {t.id: (t.financas, t.fas) for t in persistencia.carregar_jogo_salvo(nome)["classificados"]}
+
+    retratos = []
+    salvar_real = persistencia.salvar_jogo
+
+    def salvar_e_guardar(*args, **kwargs):
+        retratos.append({t.id: (t.financas, t.fas) for t in args[4]})
+        salvar_real(*args, **kwargs)
+
+    monkeypatch.setattr(menu, "salvar_jogo", salvar_e_guardar)
+    _input_por_trecho(monkeypatch, {"próxima fase": "sair"}, padrao="")
+    _carregar_pelo_menu(monkeypatch, nome, times)
+
+    assert retratos  # volta empatada e/ou fase fechada
+    for retrato in retratos:
+        for id_time, valores in retrato.items():
+            if id_time not in (times[0].id, times[1].id):
+                assert valores == antes[id_time]
+
+
+def test_volta_empatada_salva_e_carregar_vai_direto_aos_penaltis(monkeypatch, capsys, terminal_real):
+    import campeonato
+    from partida import Partida
+
+    monkeypatch.setattr(campeonato, "simular_partida", lambda m, v, pesos, rng=None: Partida(m, v, 1, 1))
+    times = _quatro_times()
+    nome = persistencia.gerar_nome_save()
+    _input_por_trecho(monkeypatch, {"ENTER para os pênaltis": "sair"})
+
+    menu.rodar_temporada(nome, "Campeonato Teste", times[0], 2026, list(times), times, [], [], Pesos())
+
+    parcial = persistencia.carregar_jogo_salvo(nome)["fase_parcial"]
+    assert parcial["pendente"]["ida"] == [1, 1]
+    assert parcial["pendente"]["volta"] == [1, 1]
+    capsys.readouterr()
+
+    perguntas = _input_por_trecho(monkeypatch, {"próxima fase": "sair"}, padrao="")
+    _carregar_pelo_menu(monkeypatch, nome, times)
+
+    saida = capsys.readouterr().out
+    assert "Jogo de volta (já disputado)" in saida
+    assert "Jogo de volta:" not in saida
+    assert "ENTER para os pênaltis" in perguntas[0]
+    assert any("canto" in p for p in perguntas)
+    dados = persistencia.carregar_jogo_salvo(nome)
+    assert dados["fase_parcial"] is None
+    jogador = next(
+        d for c, d in zip(dados["fases_da_temporada"][0]["confrontos"], dados["fases_da_temporada"][0]["detalhes"])
+        if times[0].id in c[:2]
+    )
+    assert jogador["penaltis"] is not None
+
+
+def test_rodar_temporada_passa_os_pesos_a_toda_gravacao_e_a_proxima_temporada(monkeypatch):
+    times = _quatro_times()
+    pesos = Pesos(mando=0)
+    gravacoes = []
+    temporadas = []
+    rodar_real = menu.rodar_temporada
+
+    def rodar_e_espiar(*args):
+        temporadas.append(args)
+        if len(temporadas) == 1:
+            return rodar_real(*args)
+
+    monkeypatch.setattr(menu, "salvar_jogo", lambda *a, **k: gravacoes.append(k))
+    monkeypatch.setattr(menu, "rodar_temporada", rodar_e_espiar)
+    monkeypatch.setattr(menu, "menu_pos_temporada", lambda *args: True)
+    monkeypatch.setattr(menu.os, "system", lambda comando: 0)
+    monkeypatch.setattr("builtins.input", lambda _mensagem="": "1")
+
+    menu.rodar_temporada("1_01_01_2026", "Campeonato Teste", times[0], 2026, None, times, [], [], pesos)
+
+    assert gravacoes and all(k.get("pesos") is pesos for k in gravacoes)
+    assert len(temporadas) == 2
+    assert temporadas[1][0] == "1_01_01_2026"
+    assert temporadas[1][8] is pesos
+
+
+def test_carregar_jogo_repassa_pesos_e_fase_parcial(monkeypatch):
+    times = _quatro_times()
+    parcial = {"nome_fase": "x", "confrontos": [], "detalhes": [], "pendente": {}}
+    dados = {
+        "campeonato": "Campeonato Teste",
+        "time_escolhido": times[0],
+        "temporada": 2026,
+        "classificados": list(times),
+        "historico": [],
+        "fases_da_temporada": [],
+        "pesos": Pesos(torcida=1),
+        "fase_parcial": parcial,
+    }
+    chamadas = []
+    monkeypatch.setattr(menu, "escolher_save", lambda acao: "1_01_01_2026")
+    monkeypatch.setattr(menu, "carregar_jogo_salvo", lambda nome: dados)
+    monkeypatch.setattr(menu, "rodar_temporada", lambda *args: chamadas.append(args))
+
+    menu.carregar_jogo({"Campeonato Teste": times})
+
+    assert chamadas[0][8] == Pesos(torcida=1)
+    assert chamadas[0][9] is parcial

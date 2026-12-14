@@ -37,7 +37,10 @@ def _teclado_sai_depois_da_primeira_fase(monkeypatch):
 
     def responder(mensagem=""):
         perguntas.append(mensagem)
-        return "sair" if "sair" in mensagem else "1"
+        # E-023: "s" = pesos padrão; "sair" só entre fases (não entre ida e volta).
+        if "(s/n)" in mensagem:
+            return "s"
+        return "sair" if "próxima fase" in mensagem else "1"
 
     monkeypatch.setattr("builtins.input", responder)
     return perguntas

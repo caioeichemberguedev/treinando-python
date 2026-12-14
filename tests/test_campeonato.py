@@ -962,3 +962,228 @@ def test_fase_parcial_ida_e_volta_real_pelo_banco(monkeypatch, com_volta):
         (p.mandante.id, p.visitante.id, p.gols_mandante, p.gols_visitante)
         for p in partidas_retomadas
     ] == [(p.mandante.id, p.visitante.id, p.gols_mandante, p.gols_visitante) for p in partidas]
+
+
+# --- gerar_rodadas com ida e volta (E-023-T10) ---
+
+
+def _partidas_fixas(placares):
+    """`simular_partida` falso: devolve, em ordem, os placares
+    `(gols_mandante, gols_visitante)` de `placares` (o último se repete) e
+    registra cada chamada `(mandante, visitante, pesos)`."""
+    chamadas = []
+
+    def simular(mandante, visitante, pesos, rng=None):
+        indice = min(len(chamadas), len(placares) - 1)
+        chamadas.append((mandante, visitante, pesos))
+        gols_m, gols_v = placares[indice]
+        return Partida(mandante, visitante, gols_m, gols_v)
+
+    return simular, chamadas
+
+
+def _teclado(monkeypatch, resposta="1"):
+    """`input` que sempre responde `resposta` e guarda as perguntas feitas."""
+    perguntas = []
+
+    def responder(mensagem=""):
+        perguntas.append(mensagem)
+        return resposta
+
+    monkeypatch.setattr("builtins.input", responder)
+    return perguntas
+
+
+def test_gerar_rodadas_temporada_inteira_com_dois_jogos_por_confronto(monkeypatch, capsys):
+    random.seed(23)
+    perguntas = _teclado(monkeypatch)
+    classificados = _times(*[f"T{i}" for i in range(1, 9)])
+    pesos = Pesos(forca=7, financas=2, torcida=4, mando=9)
+    vistos = []
+    simular_real = campeonato.simular_partida
+
+    def espiar(mandante, visitante, pesos_recebidos, rng=None):
+        vistos.append(pesos_recebidos)
+        return simular_real(mandante, visitante, pesos_recebidos, rng)
+
+    monkeypatch.setattr(campeonato, "simular_partida", espiar)
+
+    fases = list(gerar_rodadas(classificados, classificados[0], "Liga X", pesos=pesos))
+
+    assert [len(confrontos) for _, confrontos, _ in fases] == [4, 2, 1]
+    for nome_fase, confrontos, proximos in fases:
+        assert [c[2] for c in confrontos] == proximos
+        for time_a, time_b, vencedor, gols_a, gols_b, detalhe in confrontos:
+            ida, volta = detalhe["jogos"]
+            assert (ida.mandante, ida.visitante) == (time_a, time_b)
+            assert (volta.mandante, volta.visitante) == (time_b, time_a)
+            assert (gols_a, gols_b) == agregado_do_confronto(ida, volta)
+            assert (detalhe["penaltis"] is None) == (gols_a != gols_b)
+        assert "detalhes" in registro_da_fase(nome_fase, confrontos)
+    assert vistos and all(p is pesos for p in vistos)
+    saida = capsys.readouterr().out
+    assert "Jogo de ida:" in saida
+    # Pedido de canto só existe quando o agregado do jogador empatou.
+    jogador_empatou = any(
+        c[3] == c[4] for _, confrontos, _ in fases for c in confrontos if classificados[0] in c[:2]
+    )
+    assert any("canto" in p for p in perguntas) == jogador_empatou
+
+
+def test_gerar_rodadas_jogador_vencendo_no_agregado_nao_pede_canto(monkeypatch, capsys):
+    simular, _ = _partidas_fixas([(2, 0), (0, 2)])  # A 2x0 em casa e 2x0 fora
+    monkeypatch.setattr(campeonato, "simular_partida", simular)
+    perguntas = _teclado(monkeypatch)
+    a, b = _times("A", "B")
+
+    (nome_fase, confrontos, proximos), = gerar_rodadas([a, b], a)
+
+    saida = capsys.readouterr().out
+    assert "Jogo de ida:" in saida and "Jogo de volta:" in saida
+    assert "Agregado:" in saida
+    assert not any("canto" in p for p in perguntas)
+    assert confrontos[0][5]["penaltis"] is None
+
+
+def test_gerar_rodadas_agregado_empatado_vai_aos_penaltis_interativos(monkeypatch, capsys):
+    simular, _ = _partidas_fixas([(1, 1)])
+    monkeypatch.setattr(campeonato, "simular_partida", simular)
+    perguntas = _teclado(monkeypatch, "")  # ENTER: chute/defesa sorteados
+    a, b = _times("A", "B")
+
+    (_, confrontos, proximos), = gerar_rodadas([a, b], a)
+
+    assert any("canto" in p for p in perguntas)
+    time_a, time_b, vencedor, gols_a, gols_b, detalhe = confrontos[0]
+    pen_a, pen_b = detalhe["penaltis"]
+    assert (gols_a, gols_b) == (2, 2)
+    assert vencedor is (time_a if pen_a > pen_b else time_b)
+    assert proximos == [vencedor]
+    assert "pênaltis" in capsys.readouterr().out
+
+
+def _fase_com_pontos(id_time, vitorias):
+    """Fase nova (com detalhes) em que `id_time` vence `vitorias` jogos por 1x0."""
+    jogos = [[id_time, 999, 1, 0] for _ in range(vitorias)] + [[999, id_time, 0, 0]] * (2 - vitorias)
+    return {
+        "nome_fase": "Semifinal",
+        "confrontos": [[id_time, 999, id_time, vitorias, 0]],
+        "detalhes": [{"jogos": jogos, "penaltis": None}],
+    }
+
+
+@pytest.mark.parametrize("melhor", [0, 1])
+def test_gerar_rodadas_final_melhor_campanha_manda_a_volta(monkeypatch, melhor):
+    """A final usa a campanha das fases recebidas (montadas à mão): quem
+    tem mais pontos vira `time_b` (manda o 2º jogo), nos bots e no jogador."""
+    monkeypatch.setattr(campeonato, "disputa_penaltis", lambda a, b, interativo=False: (a, 5, 4))
+    _teclado(monkeypatch)
+    x, y = _times("X", "Y")
+    melhor_time, pior_time = (x, y) if melhor == 0 else (y, x)
+    fases = [_fase_com_pontos(melhor_time.id, 2), _fase_com_pontos(pior_time.id, 1)]
+
+    for escolhido in (None, x):
+        (_, confrontos, _), = gerar_rodadas([x, y], escolhido, fases_da_temporada=fases)
+        assert confrontos[0][:2] == (pior_time, melhor_time)
+
+
+def test_gerar_rodadas_final_usa_tambem_as_fases_jogadas_agora(monkeypatch):
+    """Sem fases recebidas, a campanha das fases geradas no próprio
+    generator decide o mando da final."""
+    random.seed(5)
+    _teclado(monkeypatch)
+    classificados = _times("A", "B", "C", "D")
+    fases_jogadas = []
+    for nome_fase, confrontos, proximos in gerar_rodadas(classificados):
+        if len(proximos) == 1:
+            time_a, time_b = confrontos[0][:2]
+            campanha_a = campeonato.pontos_na_temporada(fases_jogadas, time_a.id)
+            campanha_b = campeonato.pontos_na_temporada(fases_jogadas, time_b.id)
+            assert campanha_b >= campanha_a
+        fases_jogadas.append(registro_da_fase(nome_fase, confrontos))
+
+
+def test_gerar_rodadas_grava_fase_parcial_depois_da_ida(monkeypatch):
+    random.seed(8)
+    _teclado(monkeypatch)
+    classificados = _times("A", "B", "C", "D", "E")
+    gravadas = []
+
+    rodadas = gerar_rodadas(
+        classificados, classificados[0], ao_gravar_fase_parcial=lambda parcial: gravadas.append(parcial)
+    )
+    _, confrontos, _ = next(rodadas)
+
+    primeira = gravadas[0]
+    assert primeira["pendente"]["volta"] is None
+    assert len(primeira["confrontos"]) == 1  # o outro par; o bye (E) não entra
+    bot = next(c for c in confrontos if classificados[0] not in c[:2])
+    assert primeira["confrontos"][0] == [bot[0].id, bot[1].id, bot[2].id, bot[3], bot[4]]
+
+
+def test_gerar_rodadas_volta_empatada_grava_de_novo_com_a_volta(monkeypatch):
+    simular, _ = _partidas_fixas([(1, 0), (1, 0)])
+    monkeypatch.setattr(campeonato, "simular_partida", simular)
+    monkeypatch.setattr(campeonato, "disputa_penaltis", lambda a, b, interativo=False: (a, 5, 4))
+    _teclado(monkeypatch)
+    a, b = _times("A", "B")
+    gravadas = []
+
+    list(gerar_rodadas([a, b], a, ao_gravar_fase_parcial=gravadas.append))
+
+    assert len(gravadas) == 2
+    assert gravadas[0]["pendente"]["volta"] is None
+    assert gravadas[1]["pendente"]["ida"] == [1, 0]
+    assert gravadas[1]["pendente"]["volta"] == [0, 1]
+
+
+def test_gerar_rodadas_sair_depois_da_ida_para_sem_produzir_a_fase(monkeypatch):
+    random.seed(3)
+    monkeypatch.setattr("builtins.input", lambda mensagem="": "sair" if "volta" in mensagem else "1")
+    a, b, c, d = _times("A", "B", "C", "D")
+    gravadas = []
+
+    fases = list(gerar_rodadas([a, b, c, d], a, ao_gravar_fase_parcial=gravadas.append))
+
+    assert fases == []
+    assert len(gravadas) == 1
+
+
+def test_gerar_rodadas_retoma_a_fase_parcial_sem_rejogar_a_ida(monkeypatch, capsys):
+    """Retomar: a ida não é simulada de novo, os bots ficam com os mesmos
+    placares, ninguém soma finanças/fãs em dobro e a ordem do chaveamento
+    é a mesma de quem não saiu."""
+    random.seed(11)
+    monkeypatch.setattr("builtins.input", lambda mensagem="": "sair" if "volta" in mensagem else "1")
+    classificados = _times("A", "B", "C", "D", "E", "F")
+    jogador = classificados[2]
+    gravadas = []
+    assert list(gerar_rodadas(classificados, jogador, ao_gravar_fase_parcial=gravadas.append)) == []
+    parcial = gravadas[0]
+    financas = {t.id: (t.financas, t.fas) for t in classificados}
+    capsys.readouterr()
+
+    simular, chamadas = _partidas_fixas([(3, 0)])
+    monkeypatch.setattr(campeonato, "simular_partida", simular)
+    _teclado(monkeypatch)
+    rodadas = gerar_rodadas(classificados, jogador, fase_parcial=parcial, ao_gravar_fase_parcial=gravadas.append)
+    _, confrontos, proximos = next(rodadas)
+
+    saida = capsys.readouterr().out
+    assert "Jogo de ida (já disputado)" in saida
+    assert "Jogo de volta:" in saida
+    assert len(chamadas) == 1  # só a volta do jogador
+    registro = registro_da_fase("x", confrontos)
+    bots = [c for c in registro["confrontos"] if jogador.id not in c[:2]]
+    assert bots == parcial["confrontos"]
+    # Pares na ordem do chaveamento: [A,B], [C,D], [E,F].
+    assert [{c[0].id, c[1].id} for c in confrontos] == [
+        {classificados[0].id, classificados[1].id},
+        {classificados[2].id, classificados[3].id},
+        {classificados[4].id, classificados[5].id},
+    ]
+    assert proximos == [c[2] for c in confrontos]
+    jogador_e_adversario = {classificados[2].id, classificados[3].id}
+    for time in classificados:
+        if time.id not in jogador_e_adversario:
+            assert (time.financas, time.fas) == financas[time.id]

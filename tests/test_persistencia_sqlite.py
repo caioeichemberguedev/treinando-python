@@ -52,14 +52,19 @@ def _espionar_salvar_jogo(monkeypatch):
     salvar_real = persistencia.salvar_jogo
 
     def salvar_e_registrar(
-        nome_save, campeonato, time_escolhido, temporada, classificados, historico=None, fases_da_temporada=None
+        nome_save, campeonato, time_escolhido, temporada, classificados, historico=None, fases_da_temporada=None,
+        **kwargs,
     ):
-        chamadas.append({
-            "temporada": temporada,
-            "classificados": None if classificados is None else _ids(classificados),
-            "fases_da_temporada": list(fases_da_temporada or []),
-        })
-        salvar_real(nome_save, campeonato, time_escolhido, temporada, classificados, historico, fases_da_temporada)
+        # Gravações do jogo de ida (fase parcial, E-023) não entram na lista.
+        if kwargs.get("fase_parcial") is None:
+            chamadas.append({
+                "temporada": temporada,
+                "classificados": None if classificados is None else _ids(classificados),
+                "fases_da_temporada": list(fases_da_temporada or []),
+            })
+        salvar_real(
+            nome_save, campeonato, time_escolhido, temporada, classificados, historico, fases_da_temporada, **kwargs
+        )
 
     monkeypatch.setattr(menu, "salvar_jogo", salvar_e_registrar)
     return chamadas
@@ -115,7 +120,7 @@ def test_temporadas_inteiras_pelo_terminal_acumulam_no_historico(monkeypatch, ti
 def test_sair_no_meio_e_carregar_devolve_os_mesmos_classificados_na_ordem(monkeypatch, times):
     chamadas = _espionar_salvar_jogo(monkeypatch)
     monkeypatch.setattr(
-        "builtins.input", lambda mensagem="": "sair" if "sair" in mensagem else "1"
+        "builtins.input", lambda mensagem="": "sair" if "próxima fase" in mensagem else "1"
     )
     nome = persistencia.gerar_nome_save()
     time_escolhido = times[3]
@@ -147,7 +152,7 @@ def _teclado_que_sai(monkeypatch, saidas):
     restantes = [saidas]
 
     def responder(mensagem=""):
-        if "sair" in mensagem and restantes[0] > 0:
+        if "próxima fase" in mensagem and restantes[0] > 0:
             restantes[0] -= 1
             return "sair"
         return "1"
@@ -260,10 +265,13 @@ def test_carregar_entre_temporadas_jogador_campeao_soma_o_titulo_deterministico(
     (interativo), então ele é campeão sempre. Sem a unificação, o título
     cairia no objeto do elenco base e o save ficaria com 2."""
     import campeonato
+    from partida import Partida
 
     def penaltis_jogador_sempre_vence(time_a, time_b, interativo=False):
         return time_a, 5, 4
 
+    # E-023: todo jogo 0x0, então todo confronto vai para os pênaltis.
+    monkeypatch.setattr(campeonato, "simular_partida", lambda m, v, pesos, rng=None: Partida(m, v, 0, 0))
     monkeypatch.setattr(campeonato, "disputa_penaltis", penaltis_jogador_sempre_vence)
     nome = persistencia.gerar_nome_save()
     escolhido = persistencia.carregar_equipes()[CAMPEONATO][0]
@@ -294,9 +302,9 @@ def test_carregar_entre_temporadas_sorteia_com_o_objeto_do_jogador(monkeypatch, 
     escolhidos = []
     rodadas_real = menu.gerar_rodadas
 
-    def rodadas_e_espiar(classificados, time_escolhido=None, campeonato=""):
+    def rodadas_e_espiar(classificados, time_escolhido=None, campeonato="", **kwargs):
         escolhidos.append(time_escolhido)
-        return rodadas_real(classificados, time_escolhido, campeonato)
+        return rodadas_real(classificados, time_escolhido, campeonato, **kwargs)
 
     monkeypatch.setattr(menu, "sortear_classificados", sortear_e_espiar)
     monkeypatch.setattr(menu, "gerar_rodadas", rodadas_e_espiar)

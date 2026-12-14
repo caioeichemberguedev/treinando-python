@@ -315,7 +315,11 @@ def test_duas_temporadas_estatisticas_batem_com_o_historico_do_save(semente):
 def _criar_carreira_pelo_terminal_e_sair_depois_das_oitavas(monkeypatch, semente):
     """Novo jogo no terminal ("1" para tudo) e "sair" depois das oitavas."""
     random.seed(semente)
-    monkeypatch.setattr("builtins.input", lambda mensagem="": "sair" if "sair" in mensagem else "1")
+    # E-023: "s" = pesos padrão; "sair" só entre fases (não entre ida e volta).
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda mensagem="": "s" if "(s/n)" in mensagem else ("sair" if "próxima fase" in mensagem else "1"),
+    )
     menu.novo_jogo(persistencia.carregar_equipes())
     saves = persistencia.listar_saves()
     assert len(saves) == 1
@@ -338,8 +342,9 @@ def _regravar_como_save_antigo(nome_save):
     )
 
 
-# Sementes do terminal: na 3 o São Paulo passa das oitavas; na 1 cai nelas.
-@pytest.mark.parametrize(("semente", "passou_das_oitavas"), [(3, True), (1, False)])
+# Sementes do terminal (motor de partida do E-023): na 2 o São Paulo passa
+# das oitavas; na 1 cai nelas.
+@pytest.mark.parametrize(("semente", "passou_das_oitavas"), [(2, True), (1, False)])
 def test_carreira_do_terminal_carregada_na_web_abre_o_dashboard_com_a_temporada_completa(
     monkeypatch, semente, passou_das_oitavas
 ):
@@ -387,7 +392,7 @@ def test_carreira_do_terminal_carregada_na_web_abre_o_dashboard_com_a_temporada_
     assert jogo is estado.obter_jogo()
 
 
-@pytest.mark.parametrize(("semente", "passou_das_oitavas"), [(3, True), (1, False)])
+@pytest.mark.parametrize(("semente", "passou_das_oitavas"), [(2, True), (1, False)])
 def test_save_antigo_do_terminal_carregado_na_web_avisa_historico_incompleto(
     monkeypatch, semente, passou_das_oitavas
 ):
