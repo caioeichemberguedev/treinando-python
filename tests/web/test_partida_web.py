@@ -166,7 +166,7 @@ def test_ida_jogada_mostra_placar_gols_e_o_botao_da_volta(monkeypatch):
     assert "<h2>Jogo de ida</h2>" in texto
     assert '<p class="relogio">' in texto
     assert (
-        '<span class="placar-gols" aria-live="polite"><span data-placar="mandante">2</span>'
+        '<span class="placar-gols"><span data-placar="mandante">2</span>'
         '<span class="placar-x"> x </span><span data-placar="visitante">1</span></span>'
     ) in texto
     gols = re.findall(r'<li data-minuto="(\d+)" data-lado="(\w+)">', texto)
@@ -200,7 +200,8 @@ def test_controles_de_velocidade_vem_escondidos_para_o_js():
     botoes = re.findall(r'<button type="button"[^>]*>([^<]*)</button>', texto)
     assert botoes == ["Lenta", "Normal", "Rápida", "Pular para o fim"]
     assert all(" hidden" in tag for tag in re.findall(r'<button type="button"[^>]*>', texto))
-    assert "<script" not in texto.lower()
+    assert re.findall(r"<button[^>]*data-velocidade=\"(\w+)\"", texto) == ["lenta", "normal", "rapida", "fim"]
+    assert "aria-pressed" not in texto  # quem marca a velocidade escolhida é o JS
 
 
 def test_ida_sem_gols_mostra_sem_gols_e_lista_vazia_some(monkeypatch):
@@ -212,6 +213,108 @@ def test_ida_sem_gols_mostra_sem_gols_e_lista_vazia_some(monkeypatch):
     texto = client.get("/fase/partida").text
     assert "Sem gols" in texto
     assert "gols-partida" not in texto
+    assert texto.count("js/partida.js") == 1  # 0x0 também roda o relógio
+
+
+# --- relógio ao vivo (E-023-T16) -------------------------------------------------
+
+SCRIPT_DA_PARTIDA = '<script defer src="http://testserver/static/js/partida.js"></script>'
+
+
+def test_script_da_partida_e_servido():
+    resposta = client.get("/static/js/partida.js")
+
+    assert resposta.status_code == 200
+    assert "javascript" in resposta.headers["content-type"]
+    codigo = resposta.text
+    assert ".innerHTML" not in codigo  # texto só por textContent
+    assert "insertAdjacentHTML" not in codigo
+    assert ".style" not in codigo  # sem estilo inline
+    for velocidade in ("lenta", "normal", "rapida", "fim"):
+        assert velocidade in codigo
+
+
+def test_partida_jogada_referencia_o_script_uma_vez(monkeypatch):
+    _novo_jogo()
+    _motor_fixo(monkeypatch, [(2, 1)])
+    _jogar()
+
+    texto = client.get("/fase/partida").text
+
+    assert texto.count("<script") == 1
+    assert texto.count(SCRIPT_DA_PARTIDA) == 1
+
+
+def test_contrato_do_html_para_o_relogio(monkeypatch):
+    jogo = _novo_jogo()
+    _motor_fixo(monkeypatch, [(3, 2)])
+    time_a, time_b = jogo.fase_atual["confronto_pendente"]
+    _jogar()
+
+    texto = client.get("/fase/partida").text
+
+    # O relógio não é região viva (seria lido a cada minuto); quem narra é a
+    # região escondida, com o texto inteiro (aria-atomic).
+    assert re.search(r'<p class="relogio">90\'</p>', texto)
+    assert texto.count("aria-live") == 1
+    assert '<p class="visualmente-oculto" data-narracao aria-live="polite" aria-atomic="true"></p>' in texto
+    # Os nomes da narração vêm de atributos já renderizados (nada de dado em innerHTML).
+    assert (
+        f'<div class="placar placar-partida" data-nome-mandante="{time_a.nome}" '
+        f'data-nome-visitante="{time_b.nome}">'
+    ) in texto
+    minutos = [int(m) for m in re.findall(r'<li data-minuto="(\d+)"', texto)]
+    assert len(minutos) == 5
+    assert minutos == sorted(minutos)
+    # A próxima ação (que o JS revela no fim) vem depois do script no HTML.
+    assert texto.index(SCRIPT_DA_PARTIDA) < texto.index('class="proxima-acao"')
+
+
+def test_nome_com_aspas_fica_escapado_no_atributo(monkeypatch):
+    from web.templates_config import templates
+
+    _novo_jogo()
+    _motor_fixo(monkeypatch, [(1, 0)])
+    _jogar()
+    monkeypatch.setitem(templates.env.globals, "nome_time", lambda time: 'Time "<A>"')
+
+    texto = client.get("/fase/partida").text
+
+    assert 'data-nome-mandante="Time &#34;&lt;A&gt;&#34;"' in texto
+    assert 'data-nome-visitante="Time &#34;&lt;A&gt;&#34;"' in texto
+
+
+def test_sem_js_a_tela_mostra_o_resultado_final(monkeypatch):
+    """Sem JavaScript nada some: placar final, todos os gols, 90', "Fim de
+    jogo", o agregado e a próxima ação já vêm no HTML."""
+    _novo_jogo()
+    _motor_fixo(monkeypatch, [(2, 1)])
+    _jogar()
+
+    texto = client.get("/fase/partida").text
+
+    assert '<span data-placar="mandante">2</span>' in texto
+    assert '<span data-placar="visitante">1</span>' in texto
+    assert len(re.findall(r"<li data-minuto=", texto)) == 3
+    assert "Fim de jogo" in texto
+    assert "<h2>Agregado parcial</h2>" in texto
+    assert '<button type="submit" class="botao">Começar jogo de volta</button>' in texto
+
+
+def test_partida_retomada_sem_minutos_nao_anima(monkeypatch):
+    """Partida reconstruída de save (placar sem os minutos dos gols): mostra
+    o placar final e não carrega o relógio."""
+    jogo = _novo_jogo()
+    time_a, time_b = jogo.fase_atual["confronto_pendente"]
+    jogo.fase_atual["partidas_jogador"] = [Partida(time_a, time_b, 2, 1, [])]
+
+    texto = client.get("/fase/partida").text
+
+    assert '<span data-placar="mandante">2</span>' in texto
+    assert '<span data-placar="visitante">1</span>' in texto
+    assert "gols-partida" not in texto
+    assert "<script" not in texto.lower()
+    assert re.search(r'<div class="controles-velocidade"[^>]*\shidden>', texto)
 
 
 def test_get_partida_repetido_nao_muda_nada_nem_grava(monkeypatch):

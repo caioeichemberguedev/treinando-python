@@ -17,11 +17,16 @@
             <h2>{{ partida.rotulo }}</h2>
             <p class="relogio">90'</p>
             <p class="chips"><span class="chip estado-partida">Fim de jogo</span></p>
-            <div class="placar placar-partida">
+            <div class="placar placar-partida" data-nome-mandante="{{ nome_time(partida.mandante) }}" data-nome-visitante="{{ nome_time(partida.visitante) }}">
                 <span class="time">{{ escudo(partida.mandante, 48) }}{{ nome_time(partida.mandante) }}</span>
-                <span class="placar-gols" aria-live="polite"><span data-placar="mandante">{{ partida.gols_mandante }}</span><span class="placar-x"> x </span><span data-placar="visitante">{{ partida.gols_visitante }}</span></span>
+                <span class="placar-gols"><span data-placar="mandante">{{ partida.gols_mandante }}</span><span class="placar-x"> x </span><span data-placar="visitante">{{ partida.gols_visitante }}</span></span>
                 <span class="time">{{ escudo(partida.visitante, 48) }}{{ nome_time(partida.visitante) }}</span>
             </div>
+            {#- Região viva do relógio (T16): o partida.js narra cada gol com o
+                time e o placar inteiro ("Gol de X aos 23 minutos. X 1 x 0 Y."),
+                o intervalo e o fim. Fica vazia sem JS. O .relogio NÃO é região
+                viva (seria anunciado a cada minuto). #}
+            <p class="visualmente-oculto" data-narracao aria-live="polite" aria-atomic="true"></p>
             {% if partida.gols %}
                 <ol class="gols-partida">
                 {% for gol in partida.gols %}
@@ -38,6 +43,11 @@
                 <button type="button" class="botao botao-secundario botao-pequeno" data-velocidade="fim" hidden>Pular para o fim</button>
             </div>
         </section>
+        {#- Relógio ao vivo (T16) só quando os gols trazem os minutos: partida
+            retomada de save (sem minutos) mostra só o placar final. #}
+        {% if partida.gols | length == partida.gols_mandante + partida.gols_visitante %}
+            <script defer src="{{ url_for('static', path='js/partida.js') }}"></script>
+        {% endif %}
     {% endif %}
 
     {% if agregado %}
