@@ -423,8 +423,9 @@ def _proxima_acao(jogo: EstadoJogo, time_a, time_b) -> dict:
 def _contexto_partida(jogo: EstadoJogo, time_a, time_b) -> dict:
     """Contexto de `partida.html` (E-023): o último jogo disputado do
     confronto do jogador (`partida`, ou `None` antes da ida), o agregado
-    parcial/final (`None` antes da ida), os pênaltis do confronto já
-    decidido (`None` se não houve) e a próxima ação."""
+    parcial/final (`None` antes da ida), os jogos já disputados (`jogos`),
+    os pênaltis do confronto já decidido (`None` se não houve) e a próxima
+    ação."""
     fase_atual = jogo.fase_atual
     partidas = _partidas_do_jogador(fase_atual)
 
@@ -453,6 +454,9 @@ def _contexto_partida(jogo: EstadoJogo, time_a, time_b) -> dict:
         "time_b": time_b,
         "partida": partida,
         "agregado": agregado,
+        # Jogos já disputados (`Partida`s, ida primeiro), para a lista
+        # "Ida"/"Volta" do card do agregado (E-023-T18).
+        "jogos": list(partidas),
         "penaltis": penaltis,
         "proxima_acao": _proxima_acao(jogo, time_a, time_b),
     }
@@ -468,7 +472,7 @@ def tela_partida(request: Request):
     depois de cada jogo mostra o placar, os gols (`<ol class="gols-partida">`
     com `data-minuto`/`data-lado`, contrato da decisão 8 para o
     `partida.js` da T16) e a próxima ação: "Começar jogo de volta", "Ir
-    para os pênaltis" (agregado empatado) ou "Seguir" (`/fase`).
+    para os pênaltis" (agregado empatado) ou "Ver a fase" (`/fase`).
 
     Sem jogo → 404; fase ainda não montada (ou temporada encerrada) →
     `/fase`, que monta/redireciona; fase sem o jogador → `/fase`.

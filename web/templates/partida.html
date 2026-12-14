@@ -1,8 +1,21 @@
 {% extends "base.html" %}
+{% from "_macros_confronto.html" import jogo_ida_volta %}
 
 {% block titulo %}{{ nome_fase }} — Jogo de Futebol{% endblock %}
 
 {% block conteudo %}
+    {#- Relógio ao vivo (T16) só quando os gols trazem os minutos: partida
+        retomada de save (sem minutos, `partida.retomada`, T21) mostra só o
+        placar final — inclusive um 0 x 0 retomado. #}
+    {% set animar = partida and not partida.retomada and partida.gols | length == partida.gols_mandante + partida.gols_visitante %}
+    {% if animar %}
+        {#- Anti-spoiler (T18): script síncrono, antes do card, que põe
+            `com-js` no <html>; o CSS esconde placar, gols, agregado e
+            próxima ação até o partida.js pôr `partida-pronta`. Sem JS nada
+            disso roda e a tela mostra o resultado inteiro. #}
+        <script src="{{ url_for('static', path='js/com-js.js') }}"></script>
+    {% endif %}
+
     <header class="cabecalho-tela cabecalho-partida">
         <p class="rotulo">{{ campeonato }} · Temporada {{ temporada }}</p>
         <h1>{{ nome_fase }}</h1>
@@ -15,22 +28,32 @@
     {% if partida %}
         <section class="card card-destaque card-partida">
             <h2>{{ partida.rotulo }}</h2>
-            <p class="relogio">90'</p>
+            {#- O relógio NÃO é região viva (seria anunciado a cada minuto). O
+                apóstrofo fica só para quem vê; o leitor de tela lê "90 minutos".
+                O partida.js troca o texto dos dois spans juntos. #}
+            <p class="relogio"><span data-relogio-visivel aria-hidden="true">90'</span><span class="visualmente-oculto" data-relogio-falado>90 minutos</span></p>
             <p class="chips"><span class="chip estado-partida">Fim de jogo</span></p>
             <div class="placar placar-partida" data-nome-mandante="{{ nome_time(partida.mandante) }}" data-nome-visitante="{{ nome_time(partida.visitante) }}">
-                <span class="time">{{ escudo(partida.mandante, 48) }}{{ nome_time(partida.mandante) }}</span>
+                <div class="placar-lado">
+                    <span class="time">{{ escudo(partida.mandante, 48) }}{{ nome_time(partida.mandante) }}</span>
+                    <span class="rotulo placar-mando">Casa</span>
+                </div>
                 <span class="placar-gols"><span data-placar="mandante">{{ partida.gols_mandante }}</span><span class="placar-x"> x </span><span data-placar="visitante">{{ partida.gols_visitante }}</span></span>
-                <span class="time">{{ escudo(partida.visitante, 48) }}{{ nome_time(partida.visitante) }}</span>
+                <div class="placar-lado">
+                    <span class="time">{{ escudo(partida.visitante, 48) }}{{ nome_time(partida.visitante) }}</span>
+                    <span class="rotulo placar-mando">Fora</span>
+                </div>
             </div>
             {#- Região viva do relógio (T16): o partida.js narra cada gol com o
                 time e o placar inteiro ("Gol de X aos 23 minutos. X 1 x 0 Y."),
-                o intervalo e o fim. Fica vazia sem JS. O .relogio NÃO é região
-                viva (seria anunciado a cada minuto). #}
+                o intervalo e o fim. Fica vazia sem JS. #}
             <p class="visualmente-oculto" data-narracao aria-live="polite" aria-atomic="true"></p>
             {% if partida.gols %}
-                <ol class="gols-partida">
+                {#- Em ordem de minuto (o motor sorteia minuto a minuto). Sem
+                    marcador: role="list" mantém a lista no VoiceOver. #}
+                <ol class="gols-partida" role="list" aria-label="Gols">
                 {% for gol in partida.gols %}
-                    <li data-minuto="{{ gol.minuto }}" data-lado="{{ gol.lado }}">{{ gol.minuto }}' <span class="time">{{ escudo(gol.time, 20) }}{{ nome_time(gol.time) }}</span></li>
+                    <li data-minuto="{{ gol.minuto }}" data-lado="{{ gol.lado }}"><span class="gol-minuto">{{ gol.minuto }}<span aria-hidden="true">'</span><span class="visualmente-oculto"> minutos</span></span> <span class="time">{{ escudo(gol.time, 20) }}{{ nome_time(gol.time) }}</span></li>
                 {% endfor %}
                 </ol>
             {% elif partida.gols_mandante + partida.gols_visitante == 0 %}
@@ -43,10 +66,7 @@
                 <button type="button" class="botao botao-secundario botao-pequeno" data-velocidade="fim" hidden>Pular para o fim</button>
             </div>
         </section>
-        {#- Relógio ao vivo (T16) só quando os gols trazem os minutos: partida
-            retomada de save (sem minutos, `partida.retomada`, T21) mostra só o
-            placar final — inclusive um 0 x 0 retomado. #}
-        {% if not partida.retomada and partida.gols | length == partida.gols_mandante + partida.gols_visitante %}
+        {% if animar %}
             <script defer src="{{ url_for('static', path='js/partida.js') }}"></script>
         {% endif %}
     {% endif %}
@@ -64,6 +84,13 @@
             {% elif proxima_acao.tipo == "penaltis" %}
                 <p class="placar-legenda">Agregado empatado: decisão nos pênaltis</p>
             {% endif %}
+            {% if jogos %}
+                <ol class="jogos-confronto">
+                {% for disputado in jogos %}
+                    {{ jogo_ida_volta("Ida" if loop.first else "Volta", disputado.mandante, disputado.visitante, disputado.gols_mandante, disputado.gols_visitante) }}
+                {% endfor %}
+                </ol>
+            {% endif %}
         </section>
     {% endif %}
 
@@ -72,11 +99,17 @@
             <section class="card card-pre-jogo">
                 <h2>{{ proxima_acao.rotulo }}</h2>
                 <div class="placar placar-pre-jogo">
-                    <span class="time">{{ escudo(proxima_acao.mandante, 48) }}{{ nome_time(proxima_acao.mandante) }}</span>
+                    <div class="placar-lado">
+                        <span class="time">{{ escudo(proxima_acao.mandante, 48) }}{{ nome_time(proxima_acao.mandante) }}</span>
+                        <span class="rotulo placar-mando">Casa</span>
+                    </div>
                     <span class="placar-x"> x </span>
-                    <span class="time">{{ escudo(proxima_acao.visitante, 48) }}{{ nome_time(proxima_acao.visitante) }}</span>
+                    <div class="placar-lado">
+                        <span class="time">{{ escudo(proxima_acao.visitante, 48) }}{{ nome_time(proxima_acao.visitante) }}</span>
+                        <span class="rotulo placar-mando">Fora</span>
+                    </div>
                 </div>
-                <p class="chips"><span class="chip">{% if proxima_acao.em_casa %}Em casa{% else %}Fora{% endif %}</span></p>
+                <p class="chips"><span class="visualmente-oculto">Seu time joga: </span><span class="chip">{% if proxima_acao.em_casa %}Em casa{% else %}Fora{% endif %}</span></p>
                 <div class="acoes-centro">
                     <form method="post" action="{{ url_for('jogar_partida') }}">
                         <button type="submit" class="botao">{{ proxima_acao.botao }}</button>
@@ -89,7 +122,7 @@
             </div>
         {% else %}
             <div class="acoes-centro">
-                <a class="botao" href="{{ url_for('tela_fase') }}">Seguir</a>
+                <a class="botao" href="{{ url_for('tela_fase') }}">Ver a fase</a>
             </div>
         {% endif %}
     </div>

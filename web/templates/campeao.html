@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_macros_confronto.html" import jogo_ida_volta %}
 
 {% block titulo %}Campeão — Jogo de Futebol{% endblock %}
 
@@ -35,7 +36,7 @@
                     <p class="placar-legenda">Agregado{% if final.penaltis %} · Pênaltis {{ final.penaltis[0] }} x {{ final.penaltis[1] }}{% endif %}</p>
                     <ol class="jogos-confronto">
                     {% for id_mandante, id_visitante, gols_mandante, gols_visitante in final.jogos %}
-                        <li><span class="rotulo">{{ "Ida" if loop.first else "Volta" }}</span> <span class="jogo-confronto"><span class="jogo-mandante">{{ nome_time(id_mandante) }} <span class="jogo-casa">(em casa)</span></span> <span class="jogo-gols">{{ gols_mandante }} x {{ gols_visitante }}</span> <span class="jogo-visitante">{{ nome_time(id_visitante) }}</span></span></li>
+                        {{ jogo_ida_volta("Ida" if loop.first else "Volta", id_mandante, id_visitante, gols_mandante, gols_visitante) }}
                     {% endfor %}
                     </ol>
                 {% endif %}

@@ -34,6 +34,13 @@
     box-sizing: border-box;
 }
 
+/* Única regra com important (exceção registrada na skill, E-023-T18): o atributo hidden precisa
+   vencer classes com display próprio (.botao é inline-flex). Sem isso os
+   controles de velocidade da partida apareceriam sem JavaScript. */
+[hidden] {
+    display: none !important;
+}
+
 body {
     margin: 0;
     font-family: var(--fonte-texto);
@@ -785,6 +792,36 @@ td {
     margin-bottom: 0;
 }
 
+/* Ida e volta no Próximo jogo (E-023-T18): chips da etapa centralizados
+   abaixo do "você x adversário"; resultado da ida e agregado como legenda */
+.card-proximo-jogo .chips-ida-e-volta {
+    margin-top: var(--espacamento);
+    justify-content: center;
+}
+
+.card-proximo-jogo .resultado-ida,
+.card-proximo-jogo .resultado-agregado {
+    max-width: 32rem;
+    margin: 0 auto 0.5rem;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    text-align: center;
+    color: var(--cor-texto-suave);
+}
+
+.card-proximo-jogo .resultado-ida .time {
+    vertical-align: middle;
+    color: var(--cor-texto);
+}
+
+/* Agregado empatado: destaque discreto, âmbar como o chip "Pênaltis" */
+.card-proximo-jogo .resultado-agregado {
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--cor-destaque);
+    border-radius: var(--raio-pequeno);
+    color: var(--cor-texto);
+}
+
 /* Ficha: finanças (número mais longo) na linha inteira, valores um pouco menores */
 .metricas-ficha {
     grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
@@ -971,6 +1008,205 @@ td {
 /* Celular: o placar grande empilha (time, gols, time) para o chip caber */
 @media (max-width: 30rem) {
     .placar-fase {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Partida (E-023): o jogo do jogador com relógio, placar grande, gols e
+   controles de velocidade; abaixo o agregado e a próxima ação (pré-jogo com
+   o botão, pênaltis ou "Ver a fase"). Todos os cards com 40rem, centrados
+   como o .card-jogo-jogador da fase. */
+.cabecalho-partida .chips {
+    margin-bottom: 0.5rem;
+}
+
+.cabecalho-partida .subtitulo {
+    line-height: 1.6;
+}
+
+.cabecalho-partida .subtitulo .time {
+    vertical-align: middle;
+    color: var(--cor-texto);
+}
+
+.card-partida,
+.card-agregado,
+.card-pre-jogo,
+.proxima-acao {
+    max-width: 40rem;
+    margin: 0 auto calc(var(--espacamento) * 1.5);
+}
+
+.card-partida,
+.card-agregado,
+.card-pre-jogo {
+    text-align: center;
+}
+
+/* Relógio: mono azul grande; algarismos de largura fixa e caixa mínima para
+   "9'" -> "10'" -> "Intervalo" não fazerem a tela pular. Não é região viva. */
+.relogio {
+    min-height: 1.15em;
+    margin: 0 0 0.5rem;
+    font-family: var(--fonte-numeros);
+    font-size: clamp(2rem, 9vw, 3rem);
+    font-weight: 700;
+    line-height: 1.15;
+    font-variant-numeric: tabular-nums;
+    color: var(--cor-acido);
+}
+
+/* "1º tempo" / "Intervalo" / "Fim de jogo": chip de largura mínima fixa */
+.estado-partida {
+    justify-content: center;
+    min-width: 14ch;
+    font-family: var(--fonte-numeros);
+    font-size: clamp(0.8rem, 2.5vw, 0.9rem);
+    font-variant-numeric: tabular-nums;
+}
+
+.card-partida .chips {
+    margin-bottom: var(--espacamento);
+}
+
+.placar-partida,
+.placar-agregado,
+.placar-pre-jogo {
+    gap: 0.75rem;
+}
+
+.placar-partida .time,
+.placar-pre-jogo .time {
+    font-size: 1.1rem;
+    font-weight: 700;
+    line-height: 1.25;
+}
+
+/* "Casa"/"Fora" embaixo de cada time: o mandante vem sempre primeiro */
+.placar-mando {
+    margin: 0;
+}
+
+.placar-agregado .placar-gols {
+    font-size: clamp(2rem, 9vw, 3rem);
+}
+
+.placar-agregado .time {
+    line-height: 1.25;
+}
+
+.placar-pre-jogo .placar-x {
+    font-size: 1.5rem;
+    font-weight: 700;
+}
+
+/* Lista de gols: sem marcador; minuto mono à esquerda, mandante e visitante
+   alinhados ao lado do placar de cada um */
+.gols-partida {
+    display: grid;
+    gap: 0.4rem;
+    max-width: 30rem;
+    margin: var(--espacamento) auto 0;
+    padding: 0.75rem 0 0;
+    list-style: none;
+    border-top: 1px solid var(--cor-linha);
+    text-align: left;
+}
+
+/* Lista ainda vazia durante a animação: some só a linha, fica o espaço. */
+.gols-partida:not(:has(li)) {
+    border-top-color: transparent;
+}
+
+.gols-partida li {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-width: 0;
+}
+
+.gols-partida li[data-lado="visitante"] {
+    flex-direction: row-reverse;
+    text-align: right;
+}
+
+.gols-partida .time {
+    min-width: 0;
+    overflow-wrap: break-word;
+}
+
+.gol-minuto {
+    flex-shrink: 0;
+    min-width: 3.5ch;
+    font-family: var(--fonte-numeros);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--cor-acido);
+}
+
+/* Controles de velocidade (só com JS): quebram em 320 px; 44 px de toque
+   sempre, mesmo no desktop (vence o 2.25rem do .botao-pequeno) */
+.controles-velocidade {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem;
+    margin: var(--espacamento) 0 0;
+}
+
+.controles-velocidade .botao {
+    min-height: 2.75rem;
+}
+
+/* Velocidade escolhida: borda e texto azuis, fundo elevado, linha embaixo e
+   um visto (o sinal não é só a cor; o leitor de tela já ouve o aria-pressed,
+   por isso o texto alternativo do visto é vazio) */
+.controles-velocidade .botao[aria-pressed="true"] {
+    background-color: var(--cor-card-elevado);
+    border-color: var(--cor-acido);
+    color: var(--cor-acido);
+    box-shadow: inset 0 -3px 0 var(--cor-acido);
+}
+
+.controles-velocidade .botao[aria-pressed="true"]::before {
+    content: "\2713";
+    content: "\2713" / "";
+}
+
+.card-agregado .placar-legenda {
+    margin-top: 0.75rem;
+}
+
+.card-pre-jogo .chips {
+    margin: var(--espacamento) 0 0;
+}
+
+.proxima-acao .acoes-centro {
+    margin: 0;
+}
+
+.card-pre-jogo .acoes-centro {
+    margin: var(--espacamento) 0 0;
+}
+
+/* Anti-spoiler (E-023-T18): com JS (com-js.js marca o <html>), o resultado
+   fica invisível até o partida.js assumir a tela (partida-pronta). Sem JS a
+   classe não existe e tudo aparece. visibility mantém o espaço (sem pulo). */
+.com-js:not(.partida-pronta) .card-partida .relogio,
+.com-js:not(.partida-pronta) .card-partida .estado-partida,
+.com-js:not(.partida-pronta) .card-partida .placar-gols,
+.com-js:not(.partida-pronta) .card-partida .gols-partida,
+.com-js:not(.partida-pronta) .card-partida .placar-legenda,
+.com-js:not(.partida-pronta) .card-agregado,
+.com-js:not(.partida-pronta) .proxima-acao {
+    visibility: hidden;
+}
+
+/* Celular: como na fase, os placares empilham (time, gols, time) */
+@media (max-width: 30rem) {
+    .placar-partida,
+    .placar-agregado,
+    .placar-pre-jogo {
         grid-template-columns: 1fr;
     }
 }

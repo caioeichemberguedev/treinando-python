@@ -183,7 +183,7 @@ def test_cada_gol_mostra_o_time_que_marcou(monkeypatch):
 
     _jogar()
 
-    lista = client.get("/fase/partida").text.split('<ol class="gols-partida">')[1].split("</ol>")[0]
+    lista = client.get("/fase/partida").text.split('<ol class="gols-partida"')[1].split("</ol>")[0]
     itens = re.findall(r'<li data-minuto="\d+" data-lado="(\w+)">(.*?)</li>', lista, re.S)
     assert [lado for lado, _ in itens] == [MANDANTE, VISITANTE]
     assert f">{time_a.nome}</span>" in itens[0][1]
@@ -219,6 +219,7 @@ def test_ida_sem_gols_mostra_sem_gols_e_lista_vazia_some(monkeypatch):
 # --- relógio ao vivo (E-023-T16) -------------------------------------------------
 
 SCRIPT_DA_PARTIDA = '<script defer src="http://testserver/static/js/partida.js"></script>'
+SCRIPT_COM_JS = '<script src="http://testserver/static/js/com-js.js"></script>'
 
 
 def test_script_da_partida_e_servido():
@@ -241,8 +242,9 @@ def test_partida_jogada_referencia_o_script_uma_vez(monkeypatch):
 
     texto = client.get("/fase/partida").text
 
-    assert texto.count("<script") == 1
+    assert texto.count("<script") == 2  # com-js.js (anti-spoiler, T18) + partida.js
     assert texto.count(SCRIPT_DA_PARTIDA) == 1
+    assert texto.count(SCRIPT_COM_JS) == 1
 
 
 def test_contrato_do_html_para_o_relogio(monkeypatch):
@@ -255,7 +257,10 @@ def test_contrato_do_html_para_o_relogio(monkeypatch):
 
     # O relógio não é região viva (seria lido a cada minuto); quem narra é a
     # região escondida, com o texto inteiro (aria-atomic).
-    assert re.search(r'<p class="relogio">90\'</p>', texto)
+    assert (
+        '<p class="relogio"><span data-relogio-visivel aria-hidden="true">90\'</span>'
+        '<span class="visualmente-oculto" data-relogio-falado>90 minutos</span></p>'
+    ) in texto
     assert texto.count("aria-live") == 1
     assert '<p class="visualmente-oculto" data-narracao aria-live="polite" aria-atomic="true"></p>' in texto
     # Os nomes da narração vêm de atributos já renderizados (nada de dado em innerHTML).
@@ -378,7 +383,7 @@ def test_volta_decidida_fecha_e_grava_a_fase_com_os_detalhes(monkeypatch):
     texto = client.get("/fase/partida").text
     assert "<h2>Jogo de volta</h2>" in texto
     assert "<h2>Agregado</h2>" in texto
-    assert re.search(r'<a class="botao" href="[^"]*/fase">Seguir</a>', texto)
+    assert re.search(r'<a class="botao" href="[^"]*/fase">Ver a fase</a>', texto)
     assert "Começar jogo" not in texto
     assert "Ir para os pênaltis" not in texto
 
@@ -468,7 +473,7 @@ def test_penaltis_fecham_o_confronto_com_ida_volta_e_disputa(monkeypatch):
 
     texto = client.get("/fase/partida").text
     assert f"Pênaltis {pen_a} x {pen_b}" in texto
-    assert re.search(r'<a class="botao" href="[^"]*/fase">Seguir</a>', texto)
+    assert re.search(r'<a class="botao" href="[^"]*/fase">Ver a fase</a>', texto)
 
 
 # --- fase.html com agregado ----------------------------------------------------
@@ -751,3 +756,293 @@ def test_jogador_eliminado_partida_redireciona_e_jogar_da_400(monkeypatch):
     assert resposta.status_code == 303
     assert resposta.headers["location"] == "/fase"
     assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 400
+
+
+# --- visual da tela de partida (E-023-T18) -----------------------------------
+
+
+def _card(texto, classe):
+    """Trecho do HTML de `<section class="card ... classe">` até o `</section>`."""
+    return texto.split(classe, 1)[1].split("</section>", 1)[0]
+
+
+def test_anti_spoiler_marca_com_js_antes_do_card(monkeypatch):
+    _novo_jogo()
+    _motor_fixo(monkeypatch, [(2, 1)])
+    _jogar()
+
+    texto = client.get("/fase/partida").text
+
+    # Síncrono (sem defer) e antes do card: o <html> já tem `com-js` quando
+    # o placar é desenhado; o partida.js (defer) vem depois do card.
+    assert texto.index(SCRIPT_COM_JS) < texto.index("card-partida") < texto.index(SCRIPT_DA_PARTIDA)
+
+
+@pytest.mark.parametrize("caso", ["antes_da_ida", "retomada"])
+def test_sem_relogio_nao_marca_com_js(caso):
+    """Sem o partida.js ninguém poria `partida-pronta`: o com-js.js também
+    não pode vir, senão o resultado ficaria escondido até o `load`."""
+    jogo = _novo_jogo()
+    if caso == "retomada":
+        time_a, time_b = jogo.fase_atual["confronto_pendente"]
+        jogo.fase_atual["partidas_jogador"] = [Partida(time_a, time_b, 2, 1, [])]
+        jogo.fase_atual["partidas_retomadas"] = 1
+
+    texto = client.get("/fase/partida").text
+
+    assert "com-js.js" not in texto
+    assert "partida.js" not in texto
+
+
+def test_script_com_js_e_servido_e_libera_a_tela_no_load():
+    resposta = client.get("/static/js/com-js.js")
+
+    assert resposta.status_code == 200
+    assert "javascript" in resposta.headers["content-type"]
+    codigo = resposta.text
+    assert 'classList.add("com-js")' in codigo
+    # Rede de segurança: se o partida.js não rodar, o `load` libera a tela.
+    assert 'addEventListener("load"' in codigo
+    assert 'classList.add("partida-pronta")' in codigo
+    assert ".innerHTML" not in codigo
+    assert ".style" not in codigo
+
+
+def test_partida_js_marca_pronta_em_todos_os_caminhos():
+    codigo = client.get("/static/js/partida.js").text
+
+    assert 'classList.add("partida-pronta")' in codigo
+    # try/finally em volta de toda a montagem: return antecipado ou erro
+    # também liberam a tela.
+    assert re.search(r"try\s*\{\s*iniciar\(\);\s*\}\s*finally\s*\{\s*marcarPronta\(\);\s*\}", codigo)
+
+
+def test_relogio_e_gols_falam_minutos_para_o_leitor_de_tela(monkeypatch):
+    _novo_jogo()
+    _motor_fixo(monkeypatch, [(1, 0)])
+    _jogar()
+
+    texto = client.get("/fase/partida").text
+
+    assert '<span class="visualmente-oculto" data-relogio-falado>90 minutos</span>' in texto
+    assert (
+        '<span class="gol-minuto">10<span aria-hidden="true">\'</span>'
+        '<span class="visualmente-oculto"> minutos</span></span>'
+    ) in texto
+
+
+def test_lista_de_gols_tem_rotulo_e_papel_de_lista(monkeypatch):
+    _novo_jogo()
+    _motor_fixo(monkeypatch, [(2, 2)])
+    _jogar()
+
+    texto = client.get("/fase/partida").text
+
+    assert '<ol class="gols-partida" role="list" aria-label="Gols">' in texto
+
+
+def test_placar_grande_poe_o_mandante_primeiro_com_casa_e_fora(monkeypatch):
+    """Na volta o mandante é o `time_b` do confronto: ele vem primeiro no
+    placar grande, marcado "Casa"; o agregado segue na ordem da ida."""
+    jogo = _novo_jogo("Copa Teste", 905)
+    _motor_fixo(monkeypatch, [(1, 0), (0, 0)])
+    time_a, time_b = jogo.fase_atual["confronto_pendente"]
+    _jogar()
+    _jogar()
+
+    texto = client.get("/fase/partida").text
+    card = _card(texto, "card-partida")
+
+    assert card.index(f">{time_b.nome}</span>") < card.index(f">{time_a.nome}</span>")
+    assert re.findall(r'<span class="rotulo placar-mando">(\w+)</span>', card) == ["Casa", "Fora"]
+    placar_agregado = _card(texto, "card-agregado").split('class="jogos-confronto"')[0]
+    assert placar_agregado.index(f">{time_a.nome}</span>") < placar_agregado.index(f">{time_b.nome}</span>")
+
+
+def test_agregado_lista_ida_e_volta_com_o_mandante_marcado(monkeypatch):
+    jogo = _novo_jogo("Copa Teste", 905)
+    _motor_fixo(monkeypatch, [(2, 1), (0, 0)])
+    time_a, time_b = jogo.fase_atual["confronto_pendente"]
+    _jogar()
+
+    agregado_ida = _card(client.get("/fase/partida").text, "card-agregado")
+    assert agregado_ida.count("<li>") == 1
+    assert '<span class="rotulo">Ida</span>' in agregado_ida
+
+    _jogar()
+
+    agregado = _card(client.get("/fase/partida").text, "card-agregado")
+    assert agregado.count('<ol class="jogos-confronto">') == 1
+    assert (
+        f'<li><span class="rotulo">Ida</span> <span class="jogo-confronto"><span class="jogo-mandante">'
+        f'{time_a.nome} <span class="jogo-casa">(em casa)</span></span> '
+        f'<span class="jogo-gols">2 x 1</span> <span class="jogo-visitante">{time_b.nome}</span></span></li>'
+    ) in agregado
+    assert (
+        f'<li><span class="rotulo">Volta</span> <span class="jogo-confronto"><span class="jogo-mandante">'
+        f'{time_b.nome} <span class="jogo-casa">(em casa)</span></span> '
+        f'<span class="jogo-gols">0 x 0</span> <span class="jogo-visitante">{time_a.nome}</span></span></li>'
+    ) in agregado
+
+
+def test_contexto_traz_os_jogos_disputados(monkeypatch):
+    jogo = _novo_jogo()
+    _motor_fixo(monkeypatch, [(1, 0)])
+
+    assert client.get("/fase/partida").context["jogos"] == []
+    _jogar()
+
+    assert client.get("/fase/partida").context["jogos"] == jogo.fase_atual["partidas_jogador"]
+
+
+def test_confronto_decidido_leva_a_ver_a_fase_e_nao_mais_seguir(monkeypatch):
+    jogo = _novo_jogo("Copa Teste", 905)
+    jogador_em_casa = _jogador_mandante_da_ida(jogo)
+    _motor_fixo(monkeypatch, [(2, 0), (0, 0)] if jogador_em_casa else [(0, 0), (2, 0)])
+    _jogar()
+    _jogar()
+
+    texto = client.get("/fase/partida").text
+
+    assert re.search(r'<a class="botao" href="[^"]*/fase">Ver a fase</a>', texto)
+    assert ">Seguir<" not in texto
+    # A tela da fase continua com "Seguir".
+    assert '<button type="submit" class="botao">Seguir</button>' in client.get("/fase").text
+
+
+def test_pre_jogo_tem_casa_e_fora_e_o_mando_do_jogador():
+    jogo = _novo_jogo()
+    time_a, time_b = jogo.fase_atual["confronto_pendente"]
+
+    card = _card(client.get("/fase/partida").text, "card-pre-jogo")
+
+    assert card.index(f">{time_a.nome}</span>") < card.index(f">{time_b.nome}</span>")
+    assert re.findall(r'<span class="rotulo placar-mando">(\w+)</span>', card) == ["Casa", "Fora"]
+    assert '<span class="visualmente-oculto">Seu time joga: </span>' in card
+
+
+def test_controles_de_velocidade_sao_botoes_secundarios_pequenos(monkeypatch):
+    _novo_jogo()
+    _motor_fixo(monkeypatch, [(1, 0)])
+    _jogar()
+
+    texto = client.get("/fase/partida").text
+
+    classes = re.findall(r'<button type="button" class="([^"]*)" data-velocidade=', texto)
+    assert classes == ["botao botao-secundario botao-pequeno"] * 4
+
+
+def test_fase_com_detalhe_sem_jogos_nao_quebra(monkeypatch):
+    """O `set ida, volta` da macro da fase fica protegido por `if`."""
+    jogo = _novo_jogo("Copa Teste", 905)
+    jogador_em_casa = _jogador_mandante_da_ida(jogo)
+    _motor_fixo(monkeypatch, [(2, 0), (0, 0)] if jogador_em_casa else [(0, 0), (2, 0)])
+    _jogar()
+    _jogar()
+    for confronto in jogo.fase_atual["confrontos"]:
+        confronto[5]["jogos"] = []
+
+    resposta = client.get("/fase")
+
+    assert resposta.status_code == 200
+    assert "jogos-confronto" not in resposta.text
+
+
+# --- CSS da partida (E-023-T18) ----------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def css():
+    return re.sub(r"/\*.*?\*/", "", client.get("/static/css/estilo.css").text, flags=re.DOTALL)
+
+
+def _regra(css, seletor):
+    achado = re.search(r"(?:^|\})\s*" + re.escape(seletor) + r"\s*\{([^}]*)\}", css)
+    assert achado, f"regra {seletor!r} não encontrada"
+    return achado.group(1)
+
+
+@pytest.mark.parametrize(
+    "classe",
+    [
+        ".cabecalho-partida",
+        ".card-partida",
+        ".relogio",
+        ".estado-partida",
+        ".placar-partida",
+        ".gols-partida",
+        ".card-agregado",
+        ".placar-agregado",
+        ".card-pre-jogo",
+        ".placar-pre-jogo",
+        ".proxima-acao",
+        ".controles-velocidade",
+    ],
+)
+def test_toda_classe_da_partida_tem_estilo(css, classe):
+    assert re.search(re.escape(classe) + r"(?![-\w])[^{}]*\{", css), classe
+
+
+def test_secao_da_partida_existe():
+    assert "/* Partida (E-023)" in client.get("/static/css/estilo.css").text
+
+
+def test_cards_da_partida_com_40rem_centralizados(css):
+    regra = _regra(css, ".card-partida,\n.card-agregado,\n.card-pre-jogo,\n.proxima-acao")
+
+    assert "max-width: 40rem" in regra
+    assert "margin: 0 auto" in regra
+
+
+def test_relogio_mono_azul_tabular_e_sem_pular(css):
+    relogio = _regra(css, ".relogio")
+
+    assert "font-family: var(--fonte-numeros)" in relogio
+    assert "color: var(--cor-acido)" in relogio
+    assert "font-variant-numeric: tabular-nums" in relogio
+    assert "clamp(" in relogio
+    assert "min-height" in relogio
+    estado_partida = _regra(css, ".estado-partida")
+    assert "font-family: var(--fonte-numeros)" in estado_partida
+    assert "min-width" in estado_partida
+
+
+def test_lista_de_gols_sem_marcador(css):
+    assert "list-style: none" in _regra(css, ".gols-partida")
+
+
+def test_controles_quebram_e_tem_44px(css):
+    assert "flex-wrap: wrap" in _regra(css, ".controles-velocidade")
+    assert "min-height: 2.75rem" in _regra(css, ".controles-velocidade .botao")
+
+
+def test_velocidade_escolhida_tem_sinal_alem_da_cor(css):
+    ativo = _regra(css, '.controles-velocidade .botao[aria-pressed="true"]')
+
+    assert "border-color: var(--cor-acido)" in ativo
+    assert "box-shadow" in ativo
+    assert "content:" in _regra(css, '.controles-velocidade .botao[aria-pressed="true"]::before')
+
+
+def test_hidden_vence_o_display_do_botao(css):
+    assert re.search(r"\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}", css)
+
+
+def test_anti_spoiler_esconde_o_resultado_ate_partida_pronta(css):
+    grupo = re.search(r"((?:\.com-js:not\(\.partida-pronta\)[^,{]+,?\s*)+)\{([^}]*)\}", css)
+
+    assert grupo
+    seletores, corpo = grupo.groups()
+    assert "visibility: hidden" in corpo
+    for alvo in (".placar-gols", ".gols-partida", ".card-agregado", ".proxima-acao", ".relogio"):
+        assert alvo in seletores, alvo
+
+
+def test_placares_da_partida_empilham_no_celular(css):
+    achado = re.search(
+        r"@media \(max-width: 30rem\)\s*\{\s*\.placar-partida,\s*\.placar-agregado,\s*\.placar-pre-jogo\s*\{([^}]*)\}",
+        css,
+    )
+
+    assert achado
+    assert "grid-template-columns: 1fr" in achado.group(1)

@@ -1,18 +1,19 @@
 {% extends "base.html" %}
 
+{% from "_macros_confronto.html" import jogo_ida_volta %}
+
 {# Ida e volta (E-023-T15): os 2 jogos do confronto, mandante primeiro e
    marcado "(em casa)", placar do ponto de vista do mandante. `detalhe` é o
-   6º item da tupla do confronto ({"jogos": [ida, volta], "penaltis": ...}). #}
-{% macro jogo_do_confronto(rotulo, partida) %}
-                <li><span class="rotulo">{{ rotulo }}</span> <span class="jogo-confronto"><span class="jogo-mandante">{{ nome_time(partida.mandante) }} <span class="jogo-casa">(em casa)</span></span> <span class="jogo-gols">{{ partida.gols_mandante }} x {{ partida.gols_visitante }}</span> <span class="jogo-visitante">{{ nome_time(partida.visitante) }}</span></span></li>
-{% endmacro %}
-
+   6º item da tupla do confronto ({"jogos": [ida, volta], "penaltis": ...}).
+   O `if` protege o `set ida, volta` de uma lista vazia (E-023-T18). #}
 {% macro jogos_do_confronto(detalhe) %}
+            {% if detalhe.jogos %}
             {% set ida, volta = detalhe.jogos %}
             <ol class="jogos-confronto">
-{{ jogo_do_confronto("Ida", ida) }}
-{{ jogo_do_confronto("Volta", volta) }}
+                {{ jogo_ida_volta("Ida", ida.mandante, ida.visitante, ida.gols_mandante, ida.gols_visitante) }}
+                {{ jogo_ida_volta("Volta", volta.mandante, volta.visitante, volta.gols_mandante, volta.gols_visitante) }}
             </ol>
+            {% endif %}
 {% endmacro %}
 
 {% block titulo %}{{ nome_fase }} — Jogo de Futebol{% endblock %}

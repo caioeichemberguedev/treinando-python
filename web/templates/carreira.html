@@ -72,6 +72,9 @@
                     <form method="post" action="{{ url_for('continuar_para_proxima_temporada') }}">
                         <button type="submit" class="botao">Ir para a temporada {{ temporada + 1 }}</button>
                     </form>
+                {% elif proximo_jogo.ida_e_volta and proximo_jogo.ida_e_volta.agregado %}
+                    {#- Ida e volta jogadas, agregado empatado: o /fase leva aos pênaltis. #}
+                    <a class="botao" href="{{ url_for('tela_fase') }}">Ir para os pênaltis</a>
                 {% else %}
                     <a class="botao" href="{{ url_for('tela_fase') }}">Jogar próxima fase</a>
                 {% endif %}

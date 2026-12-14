@@ -766,6 +766,36 @@ def test_ida_e_volta_jogadas_com_agregado_empatado_mostra_penaltis():
     assert 'class="resultado-ida"' not in proximo
     assert "Agregado empatado em 2 x 2: a vaga sai nos pênaltis." in proximo
     _assert_mostra_so_o_adversario(proximo, jogo, adversario)
+    # E-023-T18 (decisão B): o botão diz para onde vai; o destino segue o /fase.
+    assert re.search(r'<a class="botao" href="[^"]*/fase">Ir para os pênaltis</a>', proximo)
+    assert "Jogar próxima fase" not in proximo
+
+
+@pytest.mark.parametrize("jogos", [0, 1])
+def test_antes_dos_penaltis_o_botao_continua_jogar_proxima_fase(jogos):
+    jogo, _ = _fase_montada()
+    for _ in range(jogos):
+        client.post("/fase/partida/jogar", follow_redirects=False)
+
+    proximo = _secao(client.get("/carreira").text, "Próximo jogo")
+
+    assert re.search(r'<a class="botao" href="[^"]*/fase">Jogar próxima fase</a>', proximo)
+    assert "Ir para os pênaltis" not in proximo
+
+
+def test_css_do_proximo_jogo_em_ida_e_volta():
+    css = re.sub(r"/\*.*?\*/", "", client.get("/static/css/estilo.css").text, flags=re.DOTALL)
+
+    chips = re.search(r"\.card-proximo-jogo \.chips-ida-e-volta\s*\{([^}]*)\}", css)
+    assert chips
+    assert "justify-content: center" in chips.group(1)
+    assert "margin-top: var(--espacamento)" in chips.group(1)
+    resultados = re.search(
+        r"\.card-proximo-jogo \.resultado-ida,\s*\.card-proximo-jogo \.resultado-agregado\s*\{([^}]*)\}", css
+    )
+    assert resultados
+    for declaracao in ("max-width: 32rem", "text-align: center", "color: var(--cor-texto-suave)"):
+        assert declaracao in resultados.group(1)
 
 
 def test_get_carreira_com_a_ida_jogada_nao_altera_a_fase_nem_grava():

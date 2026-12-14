@@ -69,8 +69,14 @@ def test_aliases_antigos_apontam_para_os_tokens_novos(css):
     assert re.search(r"--cor-bloco\s*:\s*var\(--cor-card\)", root)
 
 
+REGRA_HIDDEN = re.compile(r"\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}")
+
+
 def test_css_nao_usa_important(css):
-    assert "!important" not in css
+    """Única exceção (E-023-T18): `[hidden]` precisa vencer classes com
+    `display` próprio, como `.botao`."""
+    assert len(REGRA_HIDDEN.findall(css)) == 1
+    assert "!important" not in REGRA_HIDDEN.sub("", css)
 
 
 def test_rodape_nao_usa_cor_da_borda_como_texto(css):

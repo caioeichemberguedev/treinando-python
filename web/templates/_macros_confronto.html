@@ -1,0 +1,11 @@
+{#- Peças de confronto reusadas pela fase, pelo campeão e pela partida
+    (E-023-T18). Importar com
+    {% from "_macros_confronto.html" import jogo_ida_volta %}
+    `nome_time` é global do ambiente, então funciona sem `with context`. -#}
+
+{#- Um jogo de ida ou de volta dentro de <ol class="jogos-confronto">:
+    rótulo "Ida"/"Volta" | "Mandante (em casa) 2 x 1 Visitante", o placar
+    do ponto de vista do mandante. Aceita `Equipe`, id ou `Partida`.mandante. -#}
+{% macro jogo_ida_volta(rotulo, mandante, visitante, gols_m, gols_v) -%}
+<li><span class="rotulo">{{ rotulo }}</span> <span class="jogo-confronto"><span class="jogo-mandante">{{ nome_time(mandante) }} <span class="jogo-casa">(em casa)</span></span> <span class="jogo-gols">{{ gols_m }} x {{ gols_v }}</span> <span class="jogo-visitante">{{ nome_time(visitante) }}</span></span></li>
+{%- endmacro %}
