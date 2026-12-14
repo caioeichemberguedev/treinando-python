@@ -1364,6 +1364,19 @@ td {
     font-weight: 700;
 }
 
+/* Ida e volta (E-023-T13): "agregado 2x2, pên. 4x3" abaixo dos 2 placares;
+   chip da fase ("Jogo único (pênaltis)" / "Ida e volta") alinhado à esquerda */
+.tabela-jogos .placar-resumo {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 400;
+    color: var(--cor-texto-suave);
+}
+
+.historico-cards .chips {
+    justify-content: flex-start;
+}
+
 /* Rótulo da fase quebra entre palavras ("Oitavas de / final"), nunca no meio */
 .tabela-classificacao td:first-child {
     width: 35%;

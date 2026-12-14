@@ -633,3 +633,118 @@ def test_subtelas_tem_botao_voltar_ao_historico_que_funciona(url):
         texto,
     )
     assert client.get("/historico").status_code == 200
+
+
+# --- E-023-T13: ida e volta no histórico de jogos -------------------------
+
+
+def _historico_ida_e_volta():
+    """Temporada de 4 times: semifinal ida e volta (um confronto sem e outro
+    com pênaltis) e final antiga de jogo único, no formato do save."""
+    sp, pal, cor, san = SAO_PAULO, PALMEIRAS, CORINTHIANS, SANTOS
+    return [{
+        "temporada": 2026,
+        "campeao": sp,
+        "fases": [
+            {"nome_fase": "Semifinal - Campeonato Teste",
+             "confrontos": [[sp, pal, sp, 3, 1], [cor, san, san, 2, 2]],
+             "detalhes": [
+                 {"jogos": [[sp, pal, 2, 1], [pal, sp, 0, 1]],
+                  "penaltis": None},
+                 {"jogos": [[cor, san, 2, 1], [san, cor, 1, 0]],
+                  "penaltis": [3, 4]},
+             ]},
+            {"nome_fase": "Final - Campeonato Teste",
+             "confrontos": [[sp, san, sp, 5, 4]]},
+        ],
+    }]
+
+
+def test_jogos_ida_e_volta_mostram_os_dois_placares_e_o_agregado():
+    _iniciar_jogo_com_historico(_historico_ida_e_volta())
+
+    resposta = client.get("/historico/1/jogos")
+
+    assert resposta.status_code == 200
+    texto = _sem_escudo(resposta.text)
+    # Placares do ponto de vista do time_a (mandante da ida): a volta
+    # Palmeiras 0 x 1 São Paulo vira "1x0". (`_sem_escudo` também tira os
+    # `</span>`, por isso o resumo termina direto no `</td>`.)
+    assert re.search(
+        r"<td>São Paulo</td>\s*<td>2x1 \| 1x0 "
+        r'<span class="placar-resumo">agregado 3x1</td>\s*'
+        r"<td>Palmeiras</td>\s*<td>São Paulo</td>",
+        texto,
+    )
+    assert re.search(
+        r"<td>Corinthians</td>\s*<td>2x1 \| 0x1 "
+        r'<span class="placar-resumo">agregado 2x2, pên\. 3x4</td>\s*'
+        r"<td>Santos</td>\s*<td>Santos</td>",
+        texto,
+    )
+    assert "Ida e volta" in texto
+    assert "Mandante da ida" in texto
+
+
+def test_confronto_ida_e_volta_sem_penaltis_nao_mostra_pen():
+    _iniciar_jogo_com_historico(_historico_ida_e_volta())
+
+    texto = client.get("/historico/1/jogos").text
+
+    assert "agregado 3x1</span>" in texto
+    assert "agregado 3x1, pên." not in texto
+
+
+def test_fase_antiga_mostra_placar_de_hoje_e_legenda_jogo_unico():
+    _iniciar_jogo_com_historico(_historico_ida_e_volta())
+
+    texto = _sem_escudo(client.get("/historico/1/jogos").text)
+
+    inicio_final = texto.index("Final - Campeonato Teste")
+    final, semifinal = texto[inicio_final:], texto[:inicio_final]
+    assert "Jogo único (pênaltis)" in final
+    assert re.search(
+        r"<td>São Paulo</td>\s*<td>5 x 4</td>\s*<td>Santos</td>\s*"
+        r"<td>São Paulo</td>",
+        final,
+    )
+    assert "Jogo único (pênaltis)" not in semifinal
+
+
+def test_historico_so_antigo_mostra_legenda_em_toda_fase():
+    _iniciar_jogo_com_historico(_historico_com_titulos_repetidos())
+
+    texto = client.get("/historico/1/jogos").text
+
+    assert texto.count("Jogo único (pênaltis)") == 2
+    assert "Ida e volta" not in texto
+    assert "placar-resumo" not in texto
+
+
+def test_tabela_de_jogos_ida_e_volta_sem_atributo_em_tr_e_td():
+    """Regra de estabilidade da skill frontend-web."""
+    _iniciar_jogo_com_historico(_historico_ida_e_volta())
+
+    texto = client.get("/historico/1/jogos").text
+
+    assert not re.search(r"<tr\s[^>]*>", texto)
+    assert not re.search(r"<td\s[^>]*>", texto)
+
+
+def test_leitura_do_historico_ida_e_volta_nao_altera_o_estado():
+    _iniciar_jogo_com_historico(_historico_ida_e_volta())
+    antes = repr(estado.obter_jogo().historico)
+
+    client.get("/historico/1/jogos")
+    client.get("/historico/1/classificacao")
+
+    assert repr(estado.obter_jogo().historico) == antes
+
+
+def test_classificacao_com_fase_ida_e_volta_nao_muda():
+    _iniciar_jogo_com_historico(_historico_ida_e_volta())
+
+    texto = _sem_escudo(client.get("/historico/1/classificacao").text)
+
+    assert re.search(r"<td>Campeão</td>\s*<td>São Paulo</td>", texto)
+    assert re.search(r"<td>Vice-campeão</td>\s*<td>Santos</td>", texto)

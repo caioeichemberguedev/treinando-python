@@ -13,23 +13,38 @@
     {% for fase in fases %}
         <section class="card">
             <h2>{{ fase.nome_fase }}</h2>
+            {% if fase.jogo_unico %}
+            <p class="chips"><span class="chip">Jogo único (pênaltis)</span></p>
+            {% else %}
+            <p class="chips"><span class="chip chip-acido">Ida e volta</span></p>
+            {% endif %}
             <div class="tabela-rolavel">
                 <table class="tabela-jogos">
                     <thead>
                         <tr>
+                            {% if fase.jogo_unico %}
                             <th scope="col">Mandante</th>
                             <th scope="col">Placar</th>
                             <th scope="col">Visitante</th>
+                            {% else %}
+                            <th scope="col">Mandante da ida</th>
+                            <th scope="col">Ida | Volta</th>
+                            <th scope="col">Mandante da volta</th>
+                            {% endif %}
                             <th scope="col">Vencedor</th>
                         </tr>
                     </thead>
                     <tbody>
-                    {% for time_a, time_b, vencedor, gols_a, gols_b in fase.confrontos %}
+                    {% for confronto in fase.confrontos %}
                         <tr>
-                            <td><span class="time">{{ escudo(time_a, 20) }}{{ nome_time(time_a) }}</span></td>
-                            <td>{{ gols_a }} x {{ gols_b }}</td>
-                            <td><span class="time">{{ escudo(time_b, 20) }}{{ nome_time(time_b) }}</span></td>
-                            <td><span class="time">{{ escudo(vencedor, 20) }}{{ nome_time(vencedor) }}</span></td>
+                            <td><span class="time">{{ escudo(confronto.time_a, 20) }}{{ nome_time(confronto.time_a) }}</span></td>
+                            {% if confronto.resumo %}
+                            <td>{{ confronto.placar }} <span class="placar-resumo">{{ confronto.resumo }}</span></td>
+                            {% else %}
+                            <td>{{ confronto.placar }}</td>
+                            {% endif %}
+                            <td><span class="time">{{ escudo(confronto.time_b, 20) }}{{ nome_time(confronto.time_b) }}</span></td>
+                            <td><span class="time">{{ escudo(confronto.vencedor, 20) }}{{ nome_time(confronto.vencedor) }}</span></td>
                         </tr>
                     {% endfor %}
                     </tbody>

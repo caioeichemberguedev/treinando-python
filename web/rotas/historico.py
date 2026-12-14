@@ -10,7 +10,8 @@ from collections import Counter
 
 from fastapi import APIRouter, HTTPException, Request
 
-from campeonato import montar_classificacao
+from campeonato import montar_classificacao, placar_ida_e_volta
+from estatisticas import detalhe_do_confronto
 from web.estado import EstadoJogo, obter_jogo
 from web.templates_config import templates
 
@@ -50,6 +51,61 @@ def _contar_titulos(historico: list) -> list[tuple[int, int]]:
     return sorted(contagem.items(), key=lambda item: -item[1])
 
 
+def _gols_do_time(jogo: list, id_time: int) -> int:
+    """Gols de `id_time` num jogo `[id_mandante, id_visitante,
+    gols_mandante, gols_visitante]` do detalhe do confronto."""
+    id_mandante, _, gols_mandante, gols_visitante = jogo
+    return gols_mandante if id_mandante == id_time else gols_visitante
+
+
+def _confronto_para_exibir(fase: dict, indice: int) -> dict:
+    """Monta a linha da tabela de jogos para o confronto `indice` da `fase`.
+
+    Os detalhes vêm SEMPRE de `estatisticas.detalhe_do_confronto` (E-023).
+    Jogo único (fase antiga): `placar` = pênaltis "4 x 3" e `resumo` =
+    `None`. Ida e volta: `placar` = "2x1 | 0x1" e `resumo` = "agregado 2x2,
+    pên. 4x3", do ponto de vista do `time_a` e com o mesmo texto do
+    terminal (`campeonato.placar_ida_e_volta`).
+    """
+    id_a, id_b, id_vencedor, gols_a, gols_b = fase["confrontos"][indice]
+    detalhe = detalhe_do_confronto(fase, indice)
+    linha = {"time_a": id_a, "time_b": id_b, "vencedor": id_vencedor}
+    if detalhe["jogo_unico"]:
+        pen_a, pen_b = detalhe["penaltis"]
+        linha["placar"] = f"{pen_a} x {pen_b}"
+        linha["resumo"] = None
+        return linha
+
+    ida, volta = detalhe["jogos"]
+    linha["placar"], linha["resumo"] = placar_ida_e_volta(
+        (_gols_do_time(ida, id_a), _gols_do_time(ida, id_b)),
+        (_gols_do_time(volta, id_a), _gols_do_time(volta, id_b)),
+        (gols_a, gols_b),
+        detalhe["penaltis"],
+    )
+    return linha
+
+
+def _fases_para_exibir(fases: list[dict]) -> list[dict]:
+    """Prepara as fases para `historico_jogos.html`: nome, se é jogo único
+    (formato antigo, gols = pênaltis) e as linhas já normalizadas.
+
+    `"detalhes"` é da fase inteira, então uma fase é toda antiga ou toda
+    ida e volta. Não altera `fases`.
+    """
+    return [
+        {
+            "nome_fase": fase["nome_fase"],
+            "jogo_unico": fase.get("detalhes") is None,
+            "confrontos": [
+                _confronto_para_exibir(fase, indice)
+                for indice in range(len(fase["confrontos"]))
+            ],
+        }
+        for fase in fases
+    ]
+
+
 @router.get("/historico")
 def tela_historico(request: Request):
     """Lista as temporadas concluídas (número e campeão de cada uma), igual
@@ -63,7 +119,9 @@ def tela_historico(request: Request):
 @router.get("/historico/{indice}/jogos")
 def tela_historico_jogos(request: Request, indice: int):
     """Mostra, fase a fase, os confrontos de uma temporada concluída (igual
-    `exibir_historico_jogos`)."""
+    `exibir_historico_jogos`): ida, volta, agregado e pênaltis nas fases
+    novas; placar dos pênaltis com a legenda "Jogo único (pênaltis)" nas
+    antigas (E-023)."""
     jogo = _jogo_em_andamento()
     temporada_info = _temporada_do_historico(jogo.historico, indice)
     return templates.TemplateResponse(
@@ -72,7 +130,7 @@ def tela_historico_jogos(request: Request, indice: int):
         {
             "temporada": temporada_info["temporada"],
             "campeao": temporada_info["campeao"],
-            "fases": temporada_info["fases"],
+            "fases": _fases_para_exibir(temporada_info["fases"]),
         },
     )
 
