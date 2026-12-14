@@ -132,12 +132,25 @@ def test_banco_v1_com_carreira_e_historico_migra_sem_perder_nada(
                         [escolhido, *outros])
         gravar_historico(banco, HISTORICO)
     carreira_antes = ler_carreira(banco)
+    # SQL direto: o repositório de hoje já lê as colunas da migração 003
+    # (E-023-T6), que um banco v2 não tem.
+    sql_historico = (
+        "SELECT t.ano, t.campeao_id, f.ordem, f.nome, c.ordem, c.time_a_id, "
+        "c.time_b_id, c.vencedor_id, c.gols_a, c.gols_b "
+        "FROM confrontos AS c JOIN fases AS f ON f.id = c.fase_id "
+        "JOIN temporadas AS t ON t.id = f.temporada_id "
+        "ORDER BY t.id, f.ordem, c.ordem"
+    )
+    historico_antes = [tuple(linha) for linha in banco.execute(sql_historico)]
 
     migrar(banco, pasta_ate_002)
 
     assert versao_do_banco(banco) == 2
     assert _tabelas(banco) == TABELAS_V2
-    assert ler_historico(banco) == HISTORICO
+    assert [tuple(linha) for linha in banco.execute(sql_historico)] == historico_antes
+    assert len(historico_antes) == sum(
+        len(fase["confrontos"]) for temporada in HISTORICO for fase in temporada["fases"]
+    )
     carreira_depois = ler_carreira(banco)
     assert carreira_depois["campeonato"] == carreira_antes["campeonato"]
     assert carreira_depois["temporada"] == carreira_antes["temporada"]
