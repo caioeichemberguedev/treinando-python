@@ -1251,27 +1251,33 @@ td {
     width: 1%;
 }
 
-.editar-equipe {
+/* Editar equipe e configurações da carreira (E-023-T12): mesmo card */
+.editar-equipe,
+.configuracoes-carreira {
     margin-top: calc(var(--espacamento) * 1.5);
     margin-bottom: calc(var(--espacamento) * 2);
 }
 
-.editar-equipe h1 {
+.editar-equipe h1,
+.configuracoes-carreira h1 {
     margin: 0 0 var(--espacamento);
     font-size: clamp(1.4rem, 5vw, 1.9rem);
     line-height: 1.2;
 }
 
-.editar-equipe h1 .time {
+.editar-equipe h1 .time,
+.configuracoes-carreira h1 .time {
     gap: 0.6rem;
     max-width: 100%;
 }
 
-.editar-equipe .aviso {
+.editar-equipe .aviso,
+.configuracoes-carreira .aviso {
     margin: 0 0 var(--espacamento);
 }
 
-.editar-equipe .acoes-centro {
+.editar-equipe .acoes-centro,
+.configuracoes-carreira .acoes-centro {
     margin-bottom: 0;
 }
 

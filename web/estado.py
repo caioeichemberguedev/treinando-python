@@ -225,6 +225,21 @@ def salvar_jogo_em_andamento(
     return True
 
 
+def registrar_retrato_carregado(
+    jogo: EstadoJogo,
+    temporada: int,
+    classificados: list[Equipe] | None,
+    fases_da_temporada: list | None,
+) -> None:
+    """Guarda em `jogo.ultimo_retrato` o retrato que JÁ está no save (lido
+    ao carregar a carreira), no mesmo formato de `salvar_jogo_em_andamento`
+    (`classificados=None` → fases `[]`). Não grava nada: serve para a tela
+    de configurações regravar esse retrato com outros pesos mesmo quando o
+    carregamento não gravou (carregar no meio da temporada, E-018)."""
+    fases = [] if classificados is None else list(fases_da_temporada or [])
+    jogo.ultimo_retrato = (temporada, _copia(classificados), fases)
+
+
 def _copia(classificados: list[Equipe] | None) -> list[Equipe] | None:
     """Cópia rasa da lista de classificados (as `Equipe` continuam as
     mesmas), para o retrato guardado não mudar junto com a memória."""

@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+
+{% block titulo %}Configurações da carreira — Jogo de Futebol{% endblock %}
+
+{% block conteudo %}
+    <section class="card card-estreito configuracoes-carreira pesos-partida{% if erros %} card-erro{% endif %}">
+        <p class="rotulo">Carreira</p>
+        <h1><span class="time">{{ escudo(time_escolhido, 40) }}Configurações de {{ nome_time(time_escolhido) }}</span></h1>
+
+        <p class="aviso">Os pesos novos valem a partir da próxima partida simulada. Os jogos já disputados não mudam.</p>
+
+        {% if erros %}
+            <ul class="erros" role="alert">
+            {% for erro in erros %}
+                <li>{{ erro }}</li>
+            {% endfor %}
+            </ul>
+        {% endif %}
+
+        <form method="post" action="{{ url_for('salvar_configuracoes_carreira') }}">
+            {% include "_pesos_partida.html" %}
+            <div class="acoes-centro">
+                <a class="botao botao-secundario" href="{{ url_for('tela_carreira') }}">Voltar à carreira</a>
+                <button type="submit" class="botao">Salvar</button>
+            </div>
+        </form>
+    </section>
+{% endblock %}

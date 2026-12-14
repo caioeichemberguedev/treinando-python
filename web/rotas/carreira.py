@@ -9,10 +9,17 @@ quando cada fase fica decidida, desde o E-018).
 
 `POST /carreira/salvar` (E-015) é a nova tentativa de gravação quando o save
 estava travado: grava o retrato pendente (`EstadoJogo.save_pendente`) e
-volta para o dashboard (PRG). É a única rota deste módulo que grava.
+volta para o dashboard (PRG).
+
+`GET/POST /carreira/configuracoes` (E-023-T12) mostram e trocam os pesos do
+motor de partida da carreira. O POST regrava o MESMO retrato da última
+gravação (`save_pendente`, se houver, senão `ultimo_retrato`) com os pesos
+novos. Só os dois POSTs deste módulo gravam.
 """
 
-from fastapi import APIRouter, HTTPException, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from campeonato import adversario_na_proxima_fase, numero_da_fase
@@ -24,6 +31,7 @@ from estatisticas import (
     temporada_completa,
 )
 from web.estado import EstadoJogo, obter_jogo, salvar_jogo_em_andamento
+from web.formulario_pesos import contexto_dos_pesos, pesos_do_formulario, valores_dos_pesos
 from web.templates_config import templates
 
 router = APIRouter(tags=["carreira"])
@@ -205,4 +213,69 @@ def salvar_carreira_de_novo():
         raise HTTPException(status_code=404, detail=_SEM_CARREIRA)
     if jogo.save_pendente is not None:
         salvar_jogo_em_andamento(jogo, *jogo.save_pendente)
+    return RedirectResponse(url="/carreira", status_code=303)
+
+
+def _tela_configuracoes(request: Request, jogo: EstadoJogo, valores: dict, erros=None, status_code=200):
+    """Renderiza `carreira_configuracoes.html` com o card "Pesos da partida"
+    preenchido com `valores` (nome do campo → texto)."""
+    return templates.TemplateResponse(
+        request,
+        "carreira_configuracoes.html",
+        {
+            "time_escolhido": jogo.time_escolhido,
+            "erros": erros or [],
+            **contexto_dos_pesos(valores),
+        },
+        status_code=status_code,
+    )
+
+
+@router.get("/carreira/configuracoes")
+def tela_configuracoes_carreira(request: Request):
+    """Formulário com os pesos atuais da carreira (`jogo.pesos`). Sem jogo
+    → 404. Só leitura."""
+    jogo = obter_jogo()
+    if jogo is None:
+        raise HTTPException(status_code=404, detail=_SEM_CARREIRA)
+    return _tela_configuracoes(request, jogo, valores_dos_pesos(jogo.pesos))
+
+
+@router.post("/carreira/configuracoes")
+def salvar_configuracoes_carreira(
+    request: Request,
+    peso_forca: Annotated[str | None, Form()] = None,
+    peso_financas: Annotated[str | None, Form()] = None,
+    peso_torcida: Annotated[str | None, Form()] = None,
+    peso_mando: Annotated[str | None, Form()] = None,
+):
+    """Troca os pesos da carreira. Sem jogo → 404; peso fora de 0..10 → a
+    mesma tela com `.erros` e status 400, sem mudar nada.
+
+    Válido: troca `jogo.pesos` (valem a partir da próxima partida simulada)
+    e regrava o retrato da última gravação — o pendente, se o save estava
+    travado, senão `jogo.ultimo_retrato` —, para o save guardar os pesos
+    novos sem montar um retrato inconsistente no meio da fase. Sem retrato
+    (nada gravado ainda) só troca em memória. Save travado de novo não dá
+    500: `salvar_jogo_em_andamento` guarda o pendente e as páginas mostram
+    o aviso. Sempre 303 para `/carreira` (PRG).
+    """
+    jogo = obter_jogo()
+    if jogo is None:
+        raise HTTPException(status_code=404, detail=_SEM_CARREIRA)
+
+    valores = {
+        "peso_forca": peso_forca,
+        "peso_financas": peso_financas,
+        "peso_torcida": peso_torcida,
+        "peso_mando": peso_mando,
+    }
+    pesos, erros = pesos_do_formulario(valores)
+    if erros:
+        return _tela_configuracoes(request, jogo, valores, erros, status_code=400)
+
+    jogo.pesos = pesos
+    retrato = jogo.save_pendente if jogo.save_pendente is not None else jogo.ultimo_retrato
+    if retrato is not None:
+        salvar_jogo_em_andamento(jogo, *retrato)
     return RedirectResponse(url="/carreira", status_code=303)

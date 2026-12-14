@@ -16,7 +16,7 @@ from fastapi.responses import RedirectResponse
 
 from campeonato import sortear_classificados, unificar_time_escolhido
 from persistencia import carregar_equipes, carregar_jogo_salvo, excluir_jogo_salvo, listar_saves
-from web.estado import iniciar_jogo, salvar_jogo_em_andamento
+from web.estado import iniciar_jogo, registrar_retrato_carregado, salvar_jogo_em_andamento
 from web.templates_config import templates
 
 router = APIRouter(tags=["saves"])
@@ -55,7 +55,9 @@ def carregar_save(nome_save: str):
     `jogo.fases_da_temporada` (E-014) — o histórico da temporada fica
     completo ao terminar. Com `classificados` `None` elas já vêm vazias.
     Os pesos da partida da carreira (E-023, `dados["pesos"]`) também vão
-    para o jogo em memória e seguem nas próximas gravações.
+    para o jogo em memória e seguem nas próximas gravações. O retrato lido
+    do save vira `jogo.ultimo_retrato` (`registrar_retrato_carregado`, sem
+    gravar), para `/carreira/configuracoes` regravá-lo com outros pesos.
 
     O roster completo do campeonato (`times`) é sempre recarregado aqui e
     guardado em `times_do_campeonato`, independente de `classificados` já vir
@@ -96,6 +98,9 @@ def carregar_save(nome_save: str):
         fases_da_temporada=dados.get("fases_da_temporada", []),
         pesos=dados.get("pesos"),
     )
+    # O retrato lido do save (antes do sorteio) vira o `ultimo_retrato`: é o
+    # que está no disco, para `/carreira/configuracoes` poder regravá-lo.
+    registrar_retrato_carregado(jogo, dados["temporada"], dados["classificados"], dados.get("fases_da_temporada"))
     if sorteou:
         salvar_jogo_em_andamento(jogo, jogo.temporada, jogo.classificados)
 
