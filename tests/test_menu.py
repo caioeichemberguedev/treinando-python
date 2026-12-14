@@ -591,3 +591,195 @@ def test_carregar_jogo_repassa_pesos_e_fase_parcial(monkeypatch):
 
     assert chamadas[0][8] == Pesos(torcida=1)
     assert chamadas[0][9] is parcial
+
+
+# --- Configurações e histórico com 2 jogos no terminal (E-023-T14) ---
+
+
+def _partida_sem_empate(pesos_recebidos):
+    """`simular_partida` falso: o time de menor id vence por 1 x 0 em casa
+    e empata 0 x 0 fora (agregado nunca empata, sem pênaltis). Guarda os
+    pesos de cada chamada em `pesos_recebidos`."""
+    from partida import Partida
+
+    def simular(mandante, visitante, pesos, rng=None):
+        pesos_recebidos.append(pesos)
+        gols = 1 if mandante.id < visitante.id else 0
+        return Partida(mandante, visitante, gols, 0)
+
+    return simular
+
+
+def _input_em_sequencia(monkeypatch, respostas, ao_perguntar=None):
+    """`input` que responde a lista `respostas[trecho]` em ordem (um item
+    por pergunta que contém o trecho). Pergunta sem resposta prevista
+    levanta erro (o teste nunca fica esperando input)."""
+    filas = {trecho: list(itens) for trecho, itens in respostas.items()}
+
+    def responder(mensagem=""):
+        if ao_perguntar is not None:
+            ao_perguntar(mensagem)
+        for trecho, fila in filas.items():
+            if trecho in mensagem and fila:
+                return fila.pop(0)
+        raise AssertionError(f"Pergunta sem resposta no teste: {mensagem!r}")
+
+    monkeypatch.setattr("builtins.input", responder)
+    return filas
+
+
+def test_config_entre_fases_troca_os_pesos_grava_e_vale_na_proxima_fase(monkeypatch, terminal_real):
+    import campeonato
+
+    pesos_recebidos = []
+    monkeypatch.setattr(campeonato, "simular_partida", _partida_sem_empate(pesos_recebidos))
+    times = _quatro_times()
+    nome = persistencia.gerar_nome_save()
+    antigos = Pesos()
+    novos = Pesos(forca=1, financas=2, torcida=3, mando=4)
+    pesos_no_save = []
+
+    def ao_perguntar(mensagem):
+        if "próxima fase" in mensagem:
+            pesos_no_save.append(persistencia.carregar_jogo_salvo(nome)["pesos"])
+
+    filas = _input_em_sequencia(monkeypatch, {
+        "jogo de volta": ["", ""],
+        "próxima fase": ["config", ""],
+        "Peso da força": ["1"],
+        "Peso das finanças": ["2"],
+        "Peso da torcida": ["3"],
+        "Peso do mando": ["4"],
+    }, ao_perguntar)
+
+    menu.rodar_temporada(nome, "Campeonato Teste", times[0], 2026, list(times), times, [], [], antigos)
+
+    assert all(not fila for fila in filas.values())
+    # Semifinal (2 confrontos x 2 jogos) com os antigos; final com os novos.
+    assert pesos_recebidos[:4] == [antigos] * 4
+    assert pesos_recebidos[4:] == [novos] * 2
+    # Antes do config o save tinha os antigos; logo depois, já os novos.
+    assert pesos_no_save == [antigos, novos]
+    dados = persistencia.carregar_jogo_salvo(nome)
+    assert dados["temporada"] == 2027 and dados["pesos"] == novos
+    assert [len(f["confrontos"]) for f in dados["historico"][-1]["fases"]] == [2, 1]
+
+
+def test_config_entre_fases_regrava_o_mesmo_retrato(monkeypatch, terminal_real):
+    import campeonato
+
+    monkeypatch.setattr(campeonato, "simular_partida", _partida_sem_empate([]))
+    times = _quatro_times()
+    nome = persistencia.gerar_nome_save()
+    retratos = []
+
+    def ao_perguntar(mensagem):
+        if "próxima fase" in mensagem:
+            retratos.append(persistencia.carregar_jogo_salvo(nome))
+
+    _input_em_sequencia(monkeypatch, {
+        "jogo de volta": [""],
+        "próxima fase": ["config", "sair"],
+        "Peso da força": ["0"],
+        "Peso das finanças": ["0"],
+        "Peso da torcida": ["0"],
+        "Peso do mando": ["10"],
+    }, ao_perguntar)
+
+    menu.rodar_temporada(nome, "Campeonato Teste", times[0], 2026, list(times), times, [], [], Pesos())
+
+    antes, depois = retratos
+    assert depois["pesos"] == Pesos(forca=0, financas=0, torcida=0, mando=10)
+    assert depois["temporada"] == antes["temporada"] == 2026
+    assert [t.id for t in depois["classificados"]] == [t.id for t in antes["classificados"]]
+    assert depois["fases_da_temporada"] == antes["fases_da_temporada"]
+    assert depois["fase_parcial"] is None
+    assert persistencia.carregar_jogo_salvo(nome)["pesos"] == depois["pesos"]
+
+
+def test_config_mostra_os_pesos_atuais_e_valida_a_faixa(monkeypatch, capsys):
+    _simular_teclado(monkeypatch, ["11", "7", "6", "5", "4"])
+
+    novos = menu.configurar_pesos(Pesos(forca=8, financas=0, torcida=3, mando=10))
+
+    assert novos == Pesos(forca=7, financas=6, torcida=5, mando=4)
+    saida = capsys.readouterr().out
+    assert "força 8 | finanças 0 | torcida 3 | mando de campo 10" in saida
+    assert "entre 0 e 10" in saida
+
+
+def test_menu_pos_temporada_configuracoes_grava_e_proxima_temporada_usa(monkeypatch):
+    import campeonato
+
+    monkeypatch.setattr(campeonato, "simular_partida", _partida_sem_empate([]))
+    monkeypatch.setattr(menu.os, "system", lambda comando: 0)
+    times = _quatro_times()[:2]
+    nome = persistencia.gerar_nome_save()
+    temporadas = []
+    rodar_real = menu.rodar_temporada
+
+    def rodar_e_espiar(*args):
+        temporadas.append(args)
+        if len(temporadas) == 1:
+            return rodar_real(*args)
+
+    monkeypatch.setattr(menu, "rodar_temporada", rodar_e_espiar)
+    # Final direto: volta, menu "6" + 4 pesos, menu "4" (seguir).
+    _simular_teclado(monkeypatch, ["", "6", "9", "8", "7", "6", "4"])
+
+    menu.rodar_temporada(nome, "Campeonato Teste", times[0], 2026, list(times), times, [], [], Pesos())
+
+    novos = Pesos(forca=9, financas=8, torcida=7, mando=6)
+    dados = persistencia.carregar_jogo_salvo(nome)
+    assert dados["pesos"] == novos
+    assert dados["temporada"] == 2027 and dados["classificados"] is None
+    assert len(dados["historico"]) == 1
+    assert temporadas[1][3] == 2027 and temporadas[1][8] == novos
+
+
+def test_menu_pos_temporada_opcao_6_devolve_configurar(monkeypatch, capsys):
+    _simular_teclado(monkeypatch, ["6"])
+
+    assert menu.menu_pos_temporada("Copa", 2026, "Time A", []) == menu.CONFIGURAR_PESOS
+    assert "6 - Configurações da carreira" in capsys.readouterr().out
+
+
+def test_exibir_historico_jogos_mostra_ida_volta_agregado_e_penaltis(monkeypatch, capsys):
+    historico = [{
+        "temporada": 2027,
+        "campeao": 1,
+        "fases": [
+            {
+                "nome_fase": "Semifinal - Copa do Brasil",
+                "confrontos": [[1, 2, 1, 3, 1], [3, 4, 3, 2, 2]],
+                "detalhes": [
+                    {"jogos": [[1, 2, 2, 1], [2, 1, 0, 1]], "penaltis": None},
+                    {"jogos": [[3, 4, 2, 1], [4, 3, 1, 0]], "penaltis": [4, 3]},
+                ],
+            },
+        ],
+    }]
+    _simular_teclado(monkeypatch, ["1"])
+
+    menu.exibir_historico_jogos(historico)
+
+    linhas = capsys.readouterr().out.splitlines()
+    sao_paulo = next(linha for linha in linhas if linha.startswith("São Paulo"))
+    corinthians = next(linha for linha in linhas if linha.startswith("Corinthians"))
+    assert "2x1 | 1x0" in sao_paulo and "(agregado 3x1) -> São Paulo" in sao_paulo
+    assert "pên." not in sao_paulo
+    assert "2x1 | 0x1" in corinthians
+    assert "(agregado 2x2, pên. 4x3) -> Corinthians" in corinthians
+    assert "jogo único" not in "\n".join(linhas)
+
+
+def test_exibir_historico_jogos_fase_antiga_mostra_jogo_unico(monkeypatch, capsys, historico_em_ids):
+    _simular_teclado(monkeypatch, ["1"])
+
+    menu.exibir_historico_jogos(historico_em_ids)
+
+    linhas = capsys.readouterr().out.splitlines()
+    final = next(linha for linha in linhas if linha.startswith("São Paulo") and "4 x 3" in linha)
+    assert final.endswith("-> São Paulo (jogo único (pênaltis))")
+    assert sum("(jogo único (pênaltis))" in linha for linha in linhas) == 3
+    assert "agregado" not in "\n".join(linhas)

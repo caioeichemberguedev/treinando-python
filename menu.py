@@ -2,11 +2,13 @@ import os
 
 from catalogo import nome_para_exibir
 from cores import COR_TXT
+from estatisticas import detalhe_do_confronto
 from partida import PESO_MAXIMO, PESO_MINIMO, Pesos
 from campeonato import (
     gerar_rodadas,
     exibir_rodada,
     montar_classificacao,
+    placar_ida_e_volta,
     registro_da_fase,
     sortear_classificados,
     unificar_time_escolhido,
@@ -72,24 +74,86 @@ def escolher_pesos():
             break
         print(COR_TXT.ERRO, "Responda 's' ou 'n'.", COR_TXT.NORMAL)
 
-    faixa = f"({PESO_MINIMO} a {PESO_MAXIMO})"
-    return Pesos(
-        forca=escolher_valor(f"Peso da força {faixa}: ", PESO_MINIMO, PESO_MAXIMO),
-        financas=escolher_valor(f"Peso das finanças {faixa}: ", PESO_MINIMO, PESO_MAXIMO),
-        torcida=escolher_valor(f"Peso da torcida {faixa}: ", PESO_MINIMO, PESO_MAXIMO),
-        mando=escolher_valor(f"Peso do mando de campo {faixa}: ", PESO_MINIMO, PESO_MAXIMO),
-    )
+    return _pedir_pesos()
 
 
-def _confrontos_com_nomes(confrontos):
-    """Troca os ids de cada confronto do histórico ([id_a, id_b,
-    id_vencedor, gols_a, gols_b]) pelos nomes para exibir, no formato de
-    tupla esperado por `exibir_rodada`.
+# (campo de `Pesos`, texto da pergunta) na ordem em que são pedidos.
+_PERGUNTAS_DE_PESO = (
+    ("forca", "Peso da força"),
+    ("financas", "Peso das finanças"),
+    ("torcida", "Peso da torcida"),
+    ("mando", "Peso do mando de campo"),
+)
+
+
+def _pedir_pesos(atuais=None):
+    """Pede os 4 pesos (0 a 10) com `escolher_valor`. Com `atuais`, a
+    pergunta mostra o valor de hoje (ex.: "(0 a 10, atual 5)")."""
+    valores = {}
+    for campo, texto in _PERGUNTAS_DE_PESO:
+        faixa = f"{PESO_MINIMO} a {PESO_MAXIMO}"
+        if atuais is not None:
+            faixa += f", atual {getattr(atuais, campo)}"
+        valores[campo] = escolher_valor(f"{texto} ({faixa}): ", PESO_MINIMO, PESO_MAXIMO)
+    return Pesos(**valores)
+
+
+def configurar_pesos(pesos_atuais):
+    """Configurações da carreira (E-023): mostra os pesos da partida de
+    hoje e pede os 4 novos. Devolve os `Pesos` novos (quem chama grava o
+    save); eles valem a partir da próxima partida simulada.
     """
-    return [
-        (nome_para_exibir(time_a), nome_para_exibir(time_b), nome_para_exibir(vencedor), gols_a, gols_b)
-        for time_a, time_b, vencedor, gols_a, gols_b in confrontos
-    ]
+    print("\n--- Configurações da carreira: pesos da partida ---")
+    print(
+        f"Atuais: força {pesos_atuais.forca} | finanças {pesos_atuais.financas} | "
+        f"torcida {pesos_atuais.torcida} | mando de campo {pesos_atuais.mando}"
+    )
+    novos = _pedir_pesos(pesos_atuais)
+    print(COR_TXT.SUCESSO, "Pesos atualizados: valem a partir da próxima partida.", COR_TXT.NORMAL)
+    return novos
+
+
+def _placar_do_ponto_de_vista(jogo, id_time):
+    """`(gols do id_time, gols do adversário)` de um jogo do histórico
+    (`[id_mandante, id_visitante, gols_mandante, gols_visitante]`)."""
+    id_mandante, _, gols_mandante, gols_visitante = jogo
+    if id_mandante == id_time:
+        return gols_mandante, gols_visitante
+    return gols_visitante, gols_mandante
+
+
+def _exibir_fase_do_historico(fase):
+    """Imprime uma fase do histórico (em ids) com o mesmo texto do
+    `exibir_rodada`: ida e volta como `A 2x1 | 0x1 B (agregado 2x2, pên.
+    4x3) -> A`; fase antiga como `A 4 x 3 B -> A (jogo único (pênaltis))`.
+    Os detalhes vêm só de `estatisticas.detalhe_do_confronto`.
+    """
+    print(f"\n--- {fase['nome_fase']} ---")
+    linhas = []
+    for indice, (id_a, id_b, id_vencedor, gols_a, gols_b) in enumerate(fase["confrontos"]):
+        detalhe = detalhe_do_confronto(fase, indice)
+        nomes = (nome_para_exibir(id_a), nome_para_exibir(id_b), nome_para_exibir(id_vencedor))
+        linhas.append((nomes, id_a, gols_a, gols_b, detalhe))
+
+    largura_a = max(len(nomes[0]) for nomes, *_ in linhas)
+    largura_b = max(len(nomes[1]) for nomes, *_ in linhas)
+
+    for (nome_a, nome_b, vencedor), id_a, gols_a, gols_b, detalhe in linhas:
+        if detalhe["jogo_unico"]:
+            print(
+                f"{nome_a:<{largura_a}} {gols_a} x {gols_b} {nome_b:<{largura_b}} "
+                f"-> {vencedor} (jogo único (pênaltis))"
+            )
+            continue
+
+        ida, volta = detalhe["jogos"]
+        jogos, resumo = placar_ida_e_volta(
+            _placar_do_ponto_de_vista(ida, id_a),
+            _placar_do_ponto_de_vista(volta, id_a),
+            (gols_a, gols_b),
+            detalhe["penaltis"],
+        )
+        print(f"{nome_a:<{largura_a}} {jogos} {nome_b:<{largura_b}} ({resumo}) -> {vencedor}")
 
 
 def exibir_historico_jogos(historico):
@@ -104,7 +168,7 @@ def exibir_historico_jogos(historico):
 
     indice = escolher_numero("Escolha uma temporada para ver os jogos: ", 1, len(historico))
     for fase in historico[indice - 1]["fases"]:
-        exibir_rodada(fase["nome_fase"], _confrontos_com_nomes(fase["confrontos"]))
+        _exibir_fase_do_historico(fase)
 
 
 def exibir_campeoes(historico):
@@ -162,9 +226,15 @@ def escolher_save(acao):
     return nomes[escolha - 1]
 
 
+CONFIGURAR_PESOS = "configurar_pesos"
+"""Resposta de `menu_pos_temporada` para "abrir as configurações da carreira"."""
+
+
 def menu_pos_temporada(campeonato, temporada, campeao, historico):
     """Mostrado ao fim de cada temporada. Retorna True se o jogador quiser
-    seguir direto para a próxima temporada, False para voltar ao menu principal.
+    seguir direto para a próxima temporada, False para voltar ao menu
+    principal, ou `CONFIGURAR_PESOS` se escolheu as configurações da
+    carreira (quem chama pede os pesos, grava e mostra o menu de novo).
     """
     while True:
         print(f"\n=== Temporada {temporada} encerrada - {campeonato} ===")
@@ -174,6 +244,7 @@ def menu_pos_temporada(campeonato, temporada, campeao, historico):
         print("3 - Ver classificação por temporada")
         print("4 - Seguir para a próxima temporada")
         print("5 - Voltar ao menu principal")
+        print("6 - Configurações da carreira (pesos da partida)")
         opcao = input("> ").strip()
 
         if opcao == "1":
@@ -186,6 +257,8 @@ def menu_pos_temporada(campeonato, temporada, campeao, historico):
             return True
         elif opcao == "5":
             return False
+        elif opcao == "6":
+            return CONFIGURAR_PESOS
         else:
             print(COR_TXT.ERRO, "Opção inválida.", COR_TXT.NORMAL)
 
@@ -231,6 +304,10 @@ def rodar_temporada(
     de ida salvo (E-023): a primeira fase continua dali. Ao fim da ida e da
     volta empatada do jogador o retrato é gravado com a fase parcial; ao
     fechar a fase, gravado sem ela (apaga a anterior).
+
+    Configurações da carreira (E-023-T14): `config` no prompt entre fases e
+    a opção do `menu_pos_temporada` trocam os pesos e regravam o mesmo
+    retrato com eles; a próxima fase já é simulada com os pesos novos.
     """
     historico = historico or []
     fases_da_temporada = list(fases_da_temporada or [])
@@ -263,57 +340,96 @@ def rodar_temporada(
     print("Temporada:", temporada)
     print("Seu time:", time_escolhido)
 
-    rodadas = gerar_rodadas(
-        classificados,
-        time_escolhido,
-        campeonato,
-        pesos=pesos,
-        fases_da_temporada=fases_da_temporada,
-        fase_parcial=fase_parcial,
-        ao_gravar_fase_parcial=gravar_fase_parcial,
-    )
-    for nome_fase, confrontos, proximos in rodadas:
-        exibir_rodada(nome_fase, confrontos)
-        fases_da_temporada.append(registro_da_fase(nome_fase, confrontos))
+    def gravar_fase_fechada():
+        # Fase fechada: o retrato vai sem fase parcial (apaga a gravada).
+        return _salvar_com_retentativa(
+            nome_save, campeonato, time_escolhido, temporada, classificados_da_fase, historico,
+            list(fases_da_temporada), pesos=pesos,
+        )
 
-        if len(proximos) == 1:
-            campeao = proximos[0]
-            campeao.sagrar_campea()
-            print(f"\n🏆 Campeão da {campeonato} {temporada}:", campeao)
-            if time_escolhido == campeao:
-                print(COR_TXT.SUCESSO, "🎉 PARABÉNS! Você foi campeão!", COR_TXT.NORMAL)
-            else:
-                print(COR_TXT.ATENCAO, "😢 Você não foi campeão.", COR_TXT.NORMAL)
+    # Mudar os pesos em `config` recomeça o generator a partir da próxima
+    # fase (ele guarda os pesos com que foi criado); senão, roda até o fim.
+    while True:
+        rodadas = gerar_rodadas(
+            classificados_da_fase,
+            time_escolhido,
+            campeonato,
+            pesos=pesos,
+            fases_da_temporada=fases_da_temporada,
+            fase_parcial=fase_parcial,
+            ao_gravar_fase_parcial=gravar_fase_parcial,
+        )
+        fase_parcial = None  # só vale para a primeira fase
+        recomecar = False
+        for nome_fase, confrontos, proximos in rodadas:
+            exibir_rodada(nome_fase, confrontos)
+            fases_da_temporada.append(registro_da_fase(nome_fase, confrontos))
 
-            historico = historico + [{
-                "temporada": temporada,
-                "campeao": campeao.id,
-                "fases": list(fases_da_temporada),
-            }]
+            if len(proximos) == 1:
+                campeao = proximos[0]
+                campeao.sagrar_campea()
+                print(f"\n🏆 Campeão da {campeonato} {temporada}:", campeao)
+                if time_escolhido == campeao:
+                    print(COR_TXT.SUCESSO, "🎉 PARABÉNS! Você foi campeão!", COR_TXT.NORMAL)
+                else:
+                    print(COR_TXT.ATENCAO, "😢 Você não foi campeão.", COR_TXT.NORMAL)
 
-            proxima_temporada = temporada + 1
-            if not _salvar_com_retentativa(
-                nome_save, campeonato, time_escolhido, proxima_temporada, None, historico, pesos=pesos
-            ):
+                historico = historico + [{
+                    "temporada": temporada,
+                    "campeao": campeao.id,
+                    "fases": list(fases_da_temporada),
+                }]
+
+                proxima_temporada = temporada + 1
+                if not _salvar_com_retentativa(
+                    nome_save, campeonato, time_escolhido, proxima_temporada, None, historico, pesos=pesos
+                ):
+                    return
+
+                while True:
+                    escolha = menu_pos_temporada(campeonato, temporada, campeao.nome, historico)
+                    if escolha != CONFIGURAR_PESOS:
+                        break
+                    pesos = configurar_pesos(pesos)
+                    # Mesmo retrato do fim da temporada, com os pesos novos.
+                    # Se o jogador desistir de salvar, os pesos seguem em memória.
+                    _salvar_com_retentativa(
+                        nome_save, campeonato, time_escolhido, proxima_temporada, None, historico, pesos=pesos
+                    )
+
+                if escolha:
+                    rodar_temporada(
+                        nome_save, campeonato, time_escolhido, proxima_temporada, None, times, historico, None, pesos
+                    )
                 return
 
-            if menu_pos_temporada(campeonato, temporada, campeao.nome, historico):
-                rodar_temporada(
-                    nome_save, campeonato, time_escolhido, proxima_temporada, None, times, historico, None, pesos
-                )
-            return
+            classificados_da_fase = proximos
+            if not gravar_fase_fechada():
+                return
 
-        # Fase fechada: o retrato vai sem fase parcial (apaga a gravada).
-        classificados_da_fase = proximos
-        if not _salvar_com_retentativa(
-            nome_save, campeonato, time_escolhido, temporada, proximos, historico, list(fases_da_temporada),
-            pesos=pesos,
-        ):
-            return
+            pesos_da_fase = pesos
+            while True:
+                escolha = input(
+                    "\nENTER para a próxima fase, 'config' para mudar os pesos da partida, "
+                    "ou digite 'sair' para voltar ao menu: "
+                ).strip().lower()
+                if escolha == "sair":
+                    print("\nProgresso salvo! Use 'Carregar jogo' no menu para continuar depois.")
+                    return
+                if escolha != "config":
+                    break
+                pesos = configurar_pesos(pesos)
+                # Mesmo retrato da fase fechada, com os pesos novos (não há fase
+                # parcial aqui). Se o jogador desistir de salvar, segue em memória.
+                gravar_fase_fechada()
 
-        escolha = input("\nENTER para a próxima fase, ou digite 'sair' para voltar ao menu: ").strip().lower()
-        if escolha == "sair":
-            print("\nProgresso salvo! Use 'Carregar jogo' no menu para continuar depois.")
+            if pesos != pesos_da_fase:
+                rodadas.close()
+                recomecar = True
+                break
+
+        if not recomecar:
+            # Fim do generator sem campeão: o jogador saiu entre ida e volta.
             return
 
 
