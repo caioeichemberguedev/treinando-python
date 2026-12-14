@@ -10,6 +10,7 @@ real e o `equipes.json` real nunca são tocados.
 """
 
 import os
+import shutil
 import sqlite3
 
 import pytest
@@ -18,6 +19,9 @@ from dados import conexao
 import menu
 import persistencia
 from dados.conexao import abrir
+from dados.migrar import PASTA_MIGRACOES, migrar, versao_do_banco
+from dados.repositorios.carreira import gravar_carreira
+from partida import Pesos
 
 CAMPEONATO = "Copa do Brasil"  # 16 times: oitavas, quartas, semi e final
 
@@ -399,3 +403,63 @@ def test_salvar_com_leitura_presa_falha_por_timeout_e_mantem_o_save(monkeypatch,
     assert dados["classificados"] is None
     assert dados["historico"] == historico
     assert persistencia.excluir_jogo_salvo(nome) is True
+
+
+# --- 5. Pesos da carreira no save (E-023-T5) --------------------------------
+
+
+def _pesos_no_arquivo(nome):
+    with abrir(persistencia._caminho_save(nome), somente_leitura=True) as conn:
+        linha = conn.execute(
+            "SELECT peso_forca, peso_financas, peso_torcida, peso_mando FROM carreira"
+        ).fetchone()
+    return tuple(linha)
+
+
+def test_pesos_fazem_ida_e_volta_no_save(times):
+    nome = persistencia.gerar_nome_save()
+    pesos = Pesos(forca=8, financas=0, torcida=3, mando=10)
+
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2026, times[:4], pesos=pesos)
+
+    dados = persistencia.carregar_jogo_salvo(nome)
+    assert dados["pesos"] == pesos
+    assert _pesos_no_arquivo(nome) == (8, 0, 3, 10)
+
+
+def test_salvar_jogo_sem_pesos_grava_o_padrao(times):
+    nome = _salvar_carreira_inicial(times)
+
+    assert _pesos_no_arquivo(nome) == (5, 5, 5, 5)
+    assert persistencia.carregar_jogo_salvo(nome)["pesos"] == Pesos()
+
+
+def test_regravar_sem_pesos_volta_ao_padrao(times):
+    """`None` = `Pesos()`: os chamadores do jogo sempre passam os pesos."""
+    nome = persistencia.gerar_nome_save()
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2026, times[:4], pesos=Pesos(mando=0))
+
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2026, times[:4])
+
+    assert persistencia.carregar_jogo_salvo(nome)["pesos"] == Pesos()
+
+
+def test_save_da_versao_2_carrega_com_pesos_padrao(tmp_path, times):
+    pasta = tmp_path / "migracoes_v2"
+    pasta.mkdir()
+    for nome_migracao in ("001_inicial.sql", "002_fases_em_andamento.sql"):
+        shutil.copy(PASTA_MIGRACOES / nome_migracao, pasta / nome_migracao)
+    nome = persistencia.gerar_nome_save()
+    os.makedirs(persistencia.DIR_SAVES, exist_ok=True)
+    with abrir(persistencia._caminho_save(nome), criar=True) as conn:
+        migrar(conn, pasta)
+        assert versao_do_banco(conn) == 2
+        with conn:
+            gravar_carreira(conn, CAMPEONATO, 2027, times[0], times[:4])
+
+    dados = persistencia.carregar_jogo_salvo(nome)
+
+    assert dados["pesos"] == Pesos()
+    assert dados["temporada"] == 2027
+    assert _ids(dados["classificados"]) == _ids(times[:4])
+    assert _pesos_no_arquivo(nome) == (5, 5, 5, 5)

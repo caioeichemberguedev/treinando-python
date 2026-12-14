@@ -6,6 +6,10 @@ da temporada em andamento (uma linha por time, pelo id fixo do catálogo).
 `ler_carreira` devolve objetos `Equipe`. O catálogo efetivo do adm NÃO é
 aplicado aqui — isso é trabalho de quem chama (`persistencia.py`).
 
+A linha da `carreira` também guarda os pesos do motor de partida
+(`peso_forca`, `peso_financas`, `peso_torcida`, `peso_mando`, migração 003,
+E-023), lidos e gravados como `partida.Pesos`.
+
 Nenhuma função faz commit: a transação é de quem orquestra (`with conn:`).
 """
 
@@ -13,6 +17,7 @@ import json
 import sqlite3
 
 from equipe import Equipe
+from partida import Pesos
 
 _INSERIR_TIME = (
     "INSERT INTO times (id, nome, financas, fas, titulos, forca, cores) "
@@ -28,6 +33,21 @@ _INSERIR_OU_ATUALIZAR_TIME = (
     "nome = excluded.nome, financas = excluded.financas, fas = excluded.fas, "
     "titulos = excluded.titulos, forca = excluded.forca, cores = excluded.cores"
 )
+
+
+_INSERIR_CARREIRA = (
+    "INSERT INTO carreira (id, campeonato, temporada, time_escolhido_id, chaveamento_sorteado) "
+    "VALUES (1, ?, ?, ?, ?)"
+)
+
+# Com pesos: grava também as 4 colunas da migração 003.
+_INSERIR_CARREIRA_COM_PESOS = (
+    "INSERT INTO carreira (id, campeonato, temporada, time_escolhido_id, chaveamento_sorteado, "
+    "peso_forca, peso_financas, peso_torcida, peso_mando) "
+    "VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+
+_COLUNAS_DE_PESO = ("peso_forca", "peso_financas", "peso_torcida", "peso_mando")
 
 
 def _conferir_ids(times):
@@ -63,11 +83,16 @@ def gravar_carreira(
     temporada: int,
     time_escolhido: Equipe,
     classificados: list[Equipe] | None,
+    pesos: Pesos | None = None,
 ) -> None:
     """Regrava a carreira inteira (retrato completo). Não faz commit.
 
     `classificados=None` = temporada nova, chaveamento ainda não sorteado.
-    Time sem id → ValueError antes de qualquer SQL.
+    `pesos` = pesos do motor de partida da carreira, gravados nas 4 colunas
+    `peso_*`. `None` não menciona essas colunas e o banco aplica o
+    `DEFAULT` (5 = `Pesos()`); isso também permite gravar num banco ainda
+    sem a migração 003 (testes de migração). Time sem id → ValueError
+    antes de qualquer SQL.
     """
     lista_classificados = list(classificados) if classificados is not None else []
     _conferir_ids([time_escolhido, *lista_classificados])
@@ -83,11 +108,14 @@ def gravar_carreira(
         _INSERIR_OU_ATUALIZAR_TIME,
         [_time_para_linha(time) for time in lista_classificados],
     )
-    conn.execute(
-        "INSERT INTO carreira (id, campeonato, temporada, time_escolhido_id, chaveamento_sorteado) "
-        "VALUES (1, ?, ?, ?, ?)",
-        (campeonato, temporada, time_escolhido.id, 0 if classificados is None else 1),
-    )
+    parametros = (campeonato, temporada, time_escolhido.id, 0 if classificados is None else 1)
+    if pesos is None:
+        conn.execute(_INSERIR_CARREIRA, parametros)
+    else:
+        conn.execute(
+            _INSERIR_CARREIRA_COM_PESOS,
+            (*parametros, pesos.forca, pesos.financas, pesos.torcida, pesos.mando),
+        )
     conn.executemany(
         "INSERT INTO classificados (posicao, time_id) VALUES (?, ?)",
         [(posicao, time.id) for posicao, time in enumerate(lista_classificados, start=1)],
@@ -98,8 +126,10 @@ def ler_carreira(conn: sqlite3.Connection) -> dict | None:
     """Lê a carreira gravada, ou None se não houver linha em `carreira`.
 
     Devolve {"campeonato", "temporada", "time_escolhido": Equipe,
-    "classificados": list[Equipe] | None}. O escolhido e cada classificado
-    são objetos `Equipe` separados (iguais por id quando for o mesmo time).
+    "classificados": list[Equipe] | None, "pesos": Pesos}. O escolhido e
+    cada classificado são objetos `Equipe` separados (iguais por id quando
+    for o mesmo time). Banco ainda sem a migração 003 (sem as colunas
+    `peso_*`) devolve `Pesos()`.
     """
     carreira = conn.execute(
         "SELECT campeonato, temporada, time_escolhido_id, chaveamento_sorteado "
@@ -129,4 +159,25 @@ def ler_carreira(conn: sqlite3.Connection) -> dict | None:
         "temporada": carreira["temporada"],
         "time_escolhido": _linha_para_time(linha_escolhido),
         "classificados": classificados,
+        "pesos": _ler_pesos(conn),
     }
+
+
+def _ler_pesos(conn: sqlite3.Connection) -> Pesos:
+    """Lê os pesos da linha da carreira (que precisa existir).
+
+    Banco numa versão anterior à 003 (só acontece antes de `migrar`, por
+    exemplo nos testes de migração) não tem as colunas → `Pesos()`.
+    """
+    colunas = {linha["name"] for linha in conn.execute("PRAGMA table_info(carreira)")}
+    if not colunas.issuperset(_COLUNAS_DE_PESO):
+        return Pesos()
+    linha = conn.execute(
+        "SELECT peso_forca, peso_financas, peso_torcida, peso_mando FROM carreira WHERE id = 1"
+    ).fetchone()
+    return Pesos(
+        forca=linha["peso_forca"],
+        financas=linha["peso_financas"],
+        torcida=linha["peso_torcida"],
+        mando=linha["peso_mando"],
+    )

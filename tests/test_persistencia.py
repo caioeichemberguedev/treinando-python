@@ -176,6 +176,7 @@ def test_salvar_e_carregar_devolve_o_mesmo_retrato(dir_saves):
 
     assert set(dados) == {
         "campeonato", "time_escolhido", "temporada", "classificados", "historico", "fases_da_temporada",
+        "pesos",
     }
     assert dados["campeonato"] == "Campeonato Teste"
     assert dados["temporada"] == 2028

@@ -2,13 +2,17 @@
 
 import inspect
 import re
+import shutil
 import sqlite3
 
 import pytest
 
+from dados.conexao import conectar
+from dados.migrar import PASTA_MIGRACOES, migrar, versao_do_banco
 from dados.repositorios import carreira as repo
 from dados.repositorios.carreira import gravar_carreira, ler_carreira
 from equipe import Equipe
+from partida import Pesos
 
 
 def _campos(time):
@@ -228,3 +232,54 @@ def test_sem_id_no_meio_dos_classificados_nao_executa_sql(conn):
     lido = ler_carreira(conn)
     assert lido["temporada"] == 2026
     assert [t.id for t in lido["classificados"]] == [2]
+
+
+# --- pesos da carreira (E-023-T5) ------------------------------------------
+
+def _pesos_gravados(conn):
+    linha = conn.execute(
+        "SELECT peso_forca, peso_financas, peso_torcida, peso_mando FROM carreira"
+    ).fetchone()
+    return tuple(linha)
+
+
+def test_pesos_fazem_ida_e_volta(conn):
+    pesos = Pesos(forca=8, financas=0, torcida=3, mando=10)
+    gravar_carreira(conn, "Copa do Brasil", 2026, _time(1, "São Paulo"), None, pesos)
+
+    lido = ler_carreira(conn)
+
+    assert lido["pesos"] == pesos
+    assert isinstance(lido["pesos"], Pesos)
+    assert _pesos_gravados(conn) == (8, 0, 3, 10)
+
+
+def test_sem_pesos_grava_o_padrao_equilibrado(conn):
+    gravar_carreira(conn, "Copa do Brasil", 2026, _time(1, "São Paulo"), None)
+
+    assert ler_carreira(conn)["pesos"] == Pesos()
+    assert _pesos_gravados(conn) == (5, 5, 5, 5)
+
+
+def test_regravar_troca_os_pesos(conn):
+    gravar_carreira(conn, "Copa do Brasil", 2026, _time(1, "São Paulo"), None, Pesos(mando=0))
+    gravar_carreira(conn, "Copa do Brasil", 2026, _time(1, "São Paulo"), None, Pesos(forca=10))
+
+    assert ler_carreira(conn)["pesos"] == Pesos(forca=10)
+    assert _contar(conn, "carreira") == 1
+
+
+def test_banco_sem_migracao_003_le_pesos_padrao(tmp_path):
+    pasta = tmp_path / "migracoes_v2"
+    pasta.mkdir()
+    for nome in ("001_inicial.sql", "002_fases_em_andamento.sql"):
+        shutil.copy(PASTA_MIGRACOES / nome, pasta / nome)
+    banco = conectar(":memory:")
+    try:
+        migrar(banco, pasta)
+        assert versao_do_banco(banco) == 2
+        gravar_carreira(banco, "Copa do Brasil", 2026, _time(1, "São Paulo"), None)
+
+        assert ler_carreira(banco)["pesos"] == Pesos()
+    finally:
+        banco.close()

@@ -28,6 +28,7 @@ from dados.repositorios.historico import (
     ler_historico,
 )
 from equipe import Equipe
+from partida import Pesos
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ARQUIVO_EQUIPES = os.path.join(BASE_DIR, "equipes.json")
@@ -181,7 +182,7 @@ def listar_saves():
 
 
 def salvar_jogo(nome_save, campeonato, time_escolhido, temporada, classificados, historico=None,
-                fases_da_temporada=None):
+                fases_da_temporada=None, pesos=None):
     """Grava o retrato completo da carreira em `saves/<nome>.db`, numa
     transação só: se der erro no meio, o save anterior fica intacto.
 
@@ -189,6 +190,9 @@ def salvar_jogo(nome_save, campeonato, time_escolhido, temporada, classificados,
     = temporadas já concluídas nesta carreira; `fases_da_temporada` = fases
     já fechadas da temporada em andamento (mesmo formato de
     `historico[i]["fases"]`, E-014). `None`/`[]` apaga as gravadas antes.
+    `pesos` = pesos do motor de partida da carreira (`partida.Pesos`,
+    E-023); `None` grava `Pesos()` (equilibrado). Os chamadores do jogo
+    sempre passam os pesos da carreira — o `None` é para chamadas antigas.
 
     Levanta `ValueError` antes de tocar no arquivo se `classificados` for
     `None` com fases não vazias (temporada não sorteada não tem fases
@@ -209,7 +213,8 @@ def salvar_jogo(nome_save, campeonato, time_escolhido, temporada, classificados,
         with abrir(_caminho_save(nome_save), criar=True) as conn:
             migrar(conn)
             with conn:
-                gravar_carreira(conn, campeonato, temporada, time_escolhido, classificados)
+                gravar_carreira(conn, campeonato, temporada, time_escolhido, classificados,
+                                pesos if pesos is not None else Pesos())
                 gravar_historico(conn, historico or [])
                 gravar_fases_em_andamento(conn, fases_da_temporada)
     except sqlite3.OperationalError as erro:
@@ -241,9 +246,11 @@ def carregar_jogo_salvo(nome_save):
     próprios desta carreira.
 
     Devolve {"campeonato", "time_escolhido", "temporada", "classificados",
-    "historico", "fases_da_temporada"} (`fases_da_temporada` = fases já
-    jogadas da temporada em andamento, `[]` em save antigo), ou None se o save não existir ou não for válido (o
-    arquivo nunca é criado).
+    "historico", "fases_da_temporada", "pesos"} (`fases_da_temporada` =
+    fases já jogadas da temporada em andamento, `[]` em save antigo;
+    `pesos` = `partida.Pesos` da carreira, `Pesos()` em save de antes do
+    E-023), ou None se o save não existir ou não for válido (o arquivo
+    nunca é criado).
     """
     caminho = _caminho_save(nome_save)
     if not os.path.exists(caminho):
@@ -277,6 +284,7 @@ def carregar_jogo_salvo(nome_save):
         "classificados": classificados,
         "historico": historico,
         "fases_da_temporada": fases_da_temporada,
+        "pesos": carreira["pesos"],
     }
 
 
