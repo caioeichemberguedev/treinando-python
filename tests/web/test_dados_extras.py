@@ -11,13 +11,20 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+import campeonato
 import penaltis
 import persistencia
 import web.estado as estado
 from equipe import Equipe
+from partida import Partida
 from web.main import app
 
 client = TestClient(app)
+
+
+def _partida_sem_gols(mandante, visitante, pesos, rng=None):
+    return Partida(mandante, visitante, 0, 0)
+
 
 ID_JOGADOR = 905
 
@@ -51,7 +58,15 @@ def _decidir_penaltis(monkeypatch, jogador_vence: bool):
     sorteio do `penaltis` sempre dá 1, então chutar no 2 é gol e defender no
     1 é defesa (e o contrário para perder). Só a disputa do jogador usa o
     sorteio fixo — os confrontos automáticos já foram resolvidos no `/fase`.
+    Antes, a ida e a volta do jogador terminam 0x0 (motor trocado), para o
+    agregado empatar (E-023).
     """
+    resposta = client.get("/fase", follow_redirects=False)
+    assert resposta.headers["location"] == "/fase/partida"
+    with monkeypatch.context() as m:
+        m.setattr(campeonato, "simular_partida", _partida_sem_gols)
+        for _ in range(2):
+            assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
     resposta = client.get("/fase", follow_redirects=False)
     assert resposta.headers["location"] == "/fase/penaltis"
     client.get("/fase/penaltis")
@@ -103,7 +118,7 @@ def test_progresso_na_carreira_e_na_fase_ao_longo_da_temporada(monkeypatch):
 def test_progresso_com_confronto_pendente_usa_os_times_da_fase():
     _novo_jogo()
     resposta = client.get("/fase", follow_redirects=False)
-    assert resposta.headers["location"] == "/fase/penaltis"
+    assert resposta.headers["location"] == "/fase/partida"
 
     resposta = client.get("/carreira")
 
@@ -180,18 +195,21 @@ def test_campeao_recebe_o_placar_da_final(monkeypatch):
 
     assert resposta.status_code == 200
     jogo = estado.obter_jogo()
-    id_a, id_b, id_vencedor, gols_a, gols_b = jogo.historico[-1]["fases"][-1]["confrontos"][0]
+    final = jogo.historico[-1]["fases"][-1]
+    id_a, id_b, id_vencedor, gols_a, gols_b = final["confrontos"][0]
+    detalhe = final["detalhes"][0]
     assert resposta.context["final"] == {
         "id_a": id_a,
         "id_b": id_b,
         "id_vencedor": id_vencedor,
         "gols_a": gols_a,
         "gols_b": gols_b,
-        # E-023-T7: final de jogo único (fase sem "detalhes") → pênaltis.
-        "jogos": [],
-        "penaltis": [gols_a, gols_b],
-        "jogo_unico": True,
+        # E-023-T11: a final da web é em ida e volta (0x0 e 0x0) + pênaltis.
+        "jogos": [[id_a, id_b, 0, 0], [id_b, id_a, 0, 0]],
+        "penaltis": detalhe["penaltis"],
+        "jogo_unico": False,
     }
+    assert (gols_a, gols_b) == (0, 0)
     assert id_vencedor == ID_JOGADOR
 
 

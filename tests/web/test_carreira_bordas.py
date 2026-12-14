@@ -126,12 +126,16 @@ def test_carreira_inteira_pela_web_adversario_bate_e_get_nao_muda_nada(semente):
             adversario = _par(jogo)
             assert adversario.nome in html
             assert adversario.nome in _get_carreira_sem_efeito(jogo)
-            # no meio da disputa também não muda nada
-            client.get("/fase/penaltis")
-            client.post("/fase/penaltis", data={"canto": "1"}, follow_redirects=False)
-            if jogo.disputa_penaltis is not None:
-                _get_carreira_sem_efeito(jogo)
-                _resolver_disputa()
+            # entre a ida e a volta e no meio da disputa também não muda nada
+            client.post("/fase/partida/jogar", follow_redirects=False)
+            _get_carreira_sem_efeito(jogo)
+            client.post("/fase/partida/jogar", follow_redirects=False)
+            if jogo.fase_atual["confronto_pendente"] is not None:
+                client.get("/fase/penaltis")
+                client.post("/fase/penaltis", data={"canto": "1"}, follow_redirects=False)
+                if jogo.disputa_penaltis is not None:
+                    _get_carreira_sem_efeito(jogo)
+                    _resolver_disputa()
         else:
             assert jogo.fase_atual["confronto_pendente"] is None
             assert "Eliminado na " in html

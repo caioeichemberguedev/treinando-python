@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+
+{% block titulo %}{{ nome_fase }} — Jogo de Futebol{% endblock %}
+
+{% block conteudo %}
+    <header class="cabecalho-tela cabecalho-partida">
+        <p class="rotulo">{{ campeonato }} · Temporada {{ temporada }}</p>
+        <h1>{{ nome_fase }}</h1>
+        {% if progresso %}
+            <p class="chips"><span class="chip chip-acido">Fase {{ progresso.numero }} de {{ progresso.total }}</span></p>
+        {% endif %}
+        <p class="subtitulo">Ida na casa de <span class="time">{{ escudo(time_a, 20) }}{{ nome_time(time_a) }}</span>, volta na casa de <span class="time">{{ escudo(time_b, 20) }}{{ nome_time(time_b) }}</span></p>
+    </header>
+
+    {% if partida %}
+        <section class="card card-destaque card-partida">
+            <h2>{{ partida.rotulo }}</h2>
+            <p class="relogio">90'</p>
+            <p class="chips"><span class="chip estado-partida">Fim de jogo</span></p>
+            <div class="placar placar-partida">
+                <span class="time">{{ escudo(partida.mandante, 48) }}{{ nome_time(partida.mandante) }}</span>
+                <span class="placar-gols" aria-live="polite"><span data-placar="mandante">{{ partida.gols_mandante }}</span><span class="placar-x"> x </span><span data-placar="visitante">{{ partida.gols_visitante }}</span></span>
+                <span class="time">{{ escudo(partida.visitante, 48) }}{{ nome_time(partida.visitante) }}</span>
+            </div>
+            {% if partida.gols %}
+                <ol class="gols-partida">
+                {% for gol in partida.gols %}
+                    <li data-minuto="{{ gol.minuto }}" data-lado="{{ gol.lado }}">{{ gol.minuto }}' <span class="time">{{ escudo(gol.time, 20) }}{{ nome_time(gol.time) }}</span></li>
+                {% endfor %}
+                </ol>
+            {% elif partida.gols_mandante + partida.gols_visitante == 0 %}
+                <p class="placar-legenda">Sem gols</p>
+            {% endif %}
+            <div class="controles-velocidade" role="group" aria-label="Velocidade da partida" hidden>
+                <button type="button" class="botao botao-secundario botao-pequeno" data-velocidade="lenta" hidden>Lenta</button>
+                <button type="button" class="botao botao-secundario botao-pequeno" data-velocidade="normal" hidden>Normal</button>
+                <button type="button" class="botao botao-secundario botao-pequeno" data-velocidade="rapida" hidden>Rápida</button>
+                <button type="button" class="botao botao-secundario botao-pequeno" data-velocidade="fim" hidden>Pular para o fim</button>
+            </div>
+        </section>
+    {% endif %}
+
+    {% if agregado %}
+        <section class="card card-agregado">
+            <h2>{% if agregado.completo %}Agregado{% else %}Agregado parcial{% endif %}</h2>
+            <div class="placar placar-agregado">
+                <span class="time">{{ escudo(time_a, 20) }}{{ nome_time(time_a) }}</span>
+                <span class="placar-gols">{{ agregado.gols_a }}<span class="placar-x"> x </span>{{ agregado.gols_b }}</span>
+                <span class="time">{{ escudo(time_b, 20) }}{{ nome_time(time_b) }}</span>
+            </div>
+            {% if penaltis %}
+                <p class="placar-legenda">Pênaltis {{ penaltis[0] }} x {{ penaltis[1] }}</p>
+            {% elif proxima_acao.tipo == "penaltis" %}
+                <p class="placar-legenda">Agregado empatado: decisão nos pênaltis</p>
+            {% endif %}
+        </section>
+    {% endif %}
+
+    <div class="proxima-acao">
+        {% if proxima_acao.tipo == "jogar" %}
+            <section class="card card-pre-jogo">
+                <h2>{{ proxima_acao.rotulo }}</h2>
+                <div class="placar placar-pre-jogo">
+                    <span class="time">{{ escudo(proxima_acao.mandante, 48) }}{{ nome_time(proxima_acao.mandante) }}</span>
+                    <span class="placar-x"> x </span>
+                    <span class="time">{{ escudo(proxima_acao.visitante, 48) }}{{ nome_time(proxima_acao.visitante) }}</span>
+                </div>
+                <p class="chips"><span class="chip">{% if proxima_acao.em_casa %}Em casa{% else %}Fora{% endif %}</span></p>
+                <div class="acoes-centro">
+                    <form method="post" action="{{ url_for('jogar_partida') }}">
+                        <button type="submit" class="botao">{{ proxima_acao.botao }}</button>
+                    </form>
+                </div>
+            </section>
+        {% elif proxima_acao.tipo == "penaltis" %}
+            <div class="acoes-centro">
+                <a class="botao" href="{{ url_for('tela_penaltis') }}">Ir para os pênaltis</a>
+            </div>
+        {% else %}
+            <div class="acoes-centro">
+                <a class="botao" href="{{ url_for('tela_fase') }}">Seguir</a>
+            </div>
+        {% endif %}
+    </div>
+{% endblock %}

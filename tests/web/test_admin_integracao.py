@@ -15,12 +15,14 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+import campeonato
 import catalogo
 import menu
 import persistencia
 import web.estado as estado
 from dados.conexao import abrir
 from equipe import Equipe
+from partida import Partida
 from web.main import app
 
 SENHA = "senha-do-adm-integracao"
@@ -194,10 +196,30 @@ def test_escolher_time_mostra_o_nome_novo(cliente, editado):
     _assert_nome_e_cores_novos(resposta.text)
 
 
-def test_penaltis_e_fase_do_jogo_em_andamento_mostram_o_nome_novo(cliente, editado):
-    penaltis = cliente.get("/fase")  # monta a fase e vai para os pênaltis
+def _partida_sem_gols(mandante, visitante, pesos, rng=None):
+    return Partida(mandante, visitante, 0, 0)
+
+
+def _empatar_ida_e_volta(cliente, monkeypatch):
+    """Ida e volta do jogador 0x0 (motor trocado): o confronto vai para os
+    pênaltis (E-023)."""
+    with monkeypatch.context() as m:
+        m.setattr(campeonato, "simular_partida", _partida_sem_gols)
+        for _ in range(2):
+            assert cliente.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+
+
+def test_penaltis_e_fase_do_jogo_em_andamento_mostram_o_nome_novo(cliente, editado, monkeypatch):
+    partida = cliente.get("/fase")  # monta a fase e vai para a partida de ida
+
+    assert partida.status_code == 200
+    _assert_nome_e_cores_novos(partida.text)
+
+    _empatar_ida_e_volta(cliente, monkeypatch)
+    penaltis = cliente.get("/fase")  # agregado empatado: vai para os pênaltis
 
     assert penaltis.status_code == 200
+    assert "Disputa de pênaltis" in penaltis.text
     _assert_nome_e_cores_novos(penaltis.text)
 
     while True:
@@ -419,8 +441,14 @@ def test_formulario_do_adm_volta_com_a_diagonal_marcada(cliente, editado_diagona
     _assert_escudo_diagonal(cliente.get("/admin").text)
 
 
-def test_fase_e_penaltis_mostram_o_escudo_diagonal(cliente, editado_diagonal):
-    penaltis = cliente.get("/fase")  # monta a fase e vai para os pênaltis
+def test_fase_e_penaltis_mostram_o_escudo_diagonal(cliente, editado_diagonal, monkeypatch):
+    partida = cliente.get("/fase")  # monta a fase e vai para a partida de ida
+
+    assert partida.status_code == 200
+    _assert_escudo_diagonal(partida.text)
+
+    _empatar_ida_e_volta(cliente, monkeypatch)
+    penaltis = cliente.get("/fase")  # agregado empatado: vai para os pênaltis
 
     assert penaltis.status_code == 200
     _assert_escudo_diagonal(penaltis.text)

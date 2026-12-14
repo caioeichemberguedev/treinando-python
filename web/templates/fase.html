@@ -16,7 +16,7 @@
     </header>
 
     {% if confronto_jogador %}
-        {% set time_a, time_b, vencedor, gols_a, gols_b = confronto_jogador %}
+        {% set time_a, time_b, vencedor, gols_a, gols_b, detalhe = confronto_jogador %}
         <section class="card card-destaque card-jogo-jogador">
             <h2>Seu jogo</h2>
             <div class="placar placar-fase">
@@ -30,7 +30,7 @@
                     {% if vencedor == time_b %}<span class="chip chip-acido">Classificado</span>{% endif %}
                 </div>
             </div>
-            <p class="placar-legenda">Decidido nos pênaltis</p>
+            <p class="placar-legenda">Agregado{% if detalhe.penaltis %} · Pênaltis {{ detalhe.penaltis[0] }} x {{ detalhe.penaltis[1] }}{% endif %}</p>
         </section>
     {% endif %}
 
@@ -38,13 +38,14 @@
         <section class="fase-outros">
             <h2 class="titulo-secao">{% if confronto_jogador %}Outros jogos da fase{% else %}Jogos da fase{% endif %}</h2>
             <ul class="cards confrontos">
-            {% for time_a, time_b, vencedor, gols_a, gols_b in outros_confrontos %}
+            {% for time_a, time_b, vencedor, gols_a, gols_b, detalhe in outros_confrontos %}
                 <li class="card confronto">
                     <div class="confronto-time{% if vencedor == time_a %} confronto-vencedor{% endif %}">
                         <span class="time">{{ escudo(time_a, 20) }}{{ nome_time(time_a) }}</span>
                         {% if vencedor == time_a %}<span class="chip chip-acido">Classificado</span>{% endif %}
                     </div>
                     <p class="confronto-placar">{{ gols_a }} x {{ gols_b }}</p>
+                    <p class="placar-legenda">Agregado{% if detalhe.penaltis %} · Pênaltis {{ detalhe.penaltis[0] }} x {{ detalhe.penaltis[1] }}{% endif %}</p>
                     <div class="confronto-time{% if vencedor == time_b %} confronto-vencedor{% endif %}">
                         <span class="time">{{ escudo(time_b, 20) }}{{ nome_time(time_b) }}</span>
                         {% if vencedor == time_b %}<span class="chip chip-acido">Classificado</span>{% endif %}

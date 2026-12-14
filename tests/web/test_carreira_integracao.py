@@ -37,12 +37,14 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+import campeonato
 import catalogo
 import menu
 import persistencia
 import web.estado as estado
 from campeonato import nome_da_fase
 from estatisticas import campanha_na_temporada, resumo_da_carreira
+from partida import Partida
 from web.main import app
 
 # Valores reais, lidos na importação (antes de qualquer fixture).
@@ -55,6 +57,10 @@ AVISO_INCOMPLETO = "Algumas fases não foram registradas"
 OITAVAS = nome_da_fase(8)
 
 client = TestClient(app)
+
+
+def _partida_sem_gols(mandante, visitante, pesos, rng=None):
+    return Partida(mandante, visitante, 0, 0)
 
 
 def _retrato_do_disco_real():
@@ -152,9 +158,20 @@ def _adversario_pendente(jogo):
     return time_b if time_a == jogo.time_escolhido else time_a
 
 
+def _empatar_ida_e_volta(monkeypatch):
+    """Ida e volta do jogador 0x0 (motor trocado): agregado empatado, à
+    espera dos pênaltis (E-023)."""
+    with monkeypatch.context() as m:
+        m.setattr(campeonato, "simular_partida", _partida_sem_gols)
+        for _ in range(2):
+            assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+
+
 def _disputar(monkeypatch, vencer):
-    """Joga a disputa do jogador até o fim com `randint` fixo em 1: chutar
-    no 2 é gol e defender no 1 pega tudo (vencer); o contrário perde."""
+    """Empata a ida e a volta e joga a disputa do jogador até o fim com
+    `randint` fixo em 1: chutar no 2 é gol e defender no 1 pega tudo
+    (vencer); o contrário perde."""
+    _empatar_ida_e_volta(monkeypatch)
     client.get("/fase/penaltis")
     chute, defesa = ("2", "1") if vencer else ("1", "2")
     with monkeypatch.context() as m:
@@ -171,7 +188,12 @@ def _disputar(monkeypatch, vencer):
 
 
 def _disputar_no_canto_1():
-    """Disputa com o `random` do jogo (resultado varia com a semente)."""
+    """Ida, volta e (no empate do agregado) disputa com o `random` do jogo
+    (resultado varia com a semente)."""
+    while client.get("/fase", follow_redirects=False).headers.get("location") == "/fase/partida":
+        assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+    if client.get("/fase", follow_redirects=False).headers.get("location") != "/fase/penaltis":
+        return
     client.get("/fase/penaltis")
     while True:
         resposta = client.post("/fase/penaltis", data={"canto": "1"}, follow_redirects=False)
@@ -185,7 +207,7 @@ def _jogar_fase(disputar):
     houver) e clica em "Seguir". Devolve o destino do "Seguir"."""
     resposta = client.get("/fase", follow_redirects=False)
     if resposta.status_code == 303:
-        assert resposta.headers["location"] == "/fase/penaltis"
+        assert resposta.headers["location"] == "/fase/partida"
         disputar()
         resposta = client.get("/fase", follow_redirects=False)
     assert resposta.status_code == 200
@@ -272,8 +294,10 @@ def test_eliminado_nas_oitavas_dashboard_mostra_a_fase_ate_o_campeao(monkeypatch
     assert client.post("/campeao/continuar", follow_redirects=False).headers["location"] == "/carreira"
     html = _dashboard()
     assert ("2026", f"Eliminado na {OITAVAS}") in _linhas_do_historico(html)
-    assert _celulas(html)["Jogos"] == "1"
-    assert _celulas(html)["Derrotas"] == "1"
+    # Ida e volta 0x0 + pênaltis perdidos: 2 jogos, 2 empates (E-023).
+    assert _celulas(html)["Jogos"] == "2"
+    assert _celulas(html)["Empates"] == "2"
+    assert _celulas(html)["Derrotas"] == "0"
     assert _celulas(html)["Melhor campanha"] == f"Eliminado na {OITAVAS} (2026)"
 
 

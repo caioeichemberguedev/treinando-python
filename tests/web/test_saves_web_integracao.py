@@ -81,16 +81,20 @@ def _novo_jogo_web():
 
 
 def _decidir_fase_atual(cliente=client):
-    """Deixa a fase atual decidida (sem "Avançar"), cobrando no canto 1."""
+    """Deixa a fase atual decidida (sem "Avançar"): ida, volta e, no empate
+    do agregado, pênaltis cobrando no canto 1."""
     resposta = cliente.get("/fase", follow_redirects=False)
-    if resposta.status_code == 303:
-        assert resposta.headers["location"] == "/fase/penaltis"
-        cliente.get("/fase/penaltis")
-        while True:
-            r = cliente.post("/fase/penaltis", data={"canto": "1"}, follow_redirects=False)
-            assert r.status_code == 303
-            if r.headers["location"] == "/fase":
-                break
+    while resposta.status_code == 303:
+        if resposta.headers["location"] == "/fase/partida":
+            assert cliente.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+        else:
+            assert resposta.headers["location"] == "/fase/penaltis"
+            cliente.get("/fase/penaltis")
+            while True:
+                r = cliente.post("/fase/penaltis", data={"canto": "1"}, follow_redirects=False)
+                assert r.status_code == 303
+                if r.headers["location"] == "/fase":
+                    break
         resposta = cliente.get("/fase", follow_redirects=False)
     assert resposta.status_code == 200
 
@@ -171,8 +175,9 @@ def test_carreira_da_web_salva_no_meio_e_concluida_pelo_terminal(monkeypatch):
 
     perguntas = _continuar_pelo_terminal_ate_o_fim(monkeypatch)
 
-    # O terminal ofereceu "ENTER / sair" entre quartas->semi e semi->final.
-    assert sum("sair" in p for p in perguntas) == 2
+    # O terminal ofereceu "ENTER / sair" entre quartas->semi e semi->final
+    # (as perguntas "sair" entre ida e volta do E-023 dependem do sorteio).
+    assert sum("próxima fase" in p for p in perguntas) == 2
     assert persistencia.listar_saves() == [nome_save]
     dados = persistencia.carregar_jogo_salvo(nome_save)
     assert dados["campeonato"] == CAMPEONATO

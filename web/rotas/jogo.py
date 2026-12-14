@@ -1,10 +1,12 @@
 """Rotas do fluxo de uma carreira: escolher campeonato/time, jogar fase a
 fase e ver o campeão no final.
 
-O confronto do jogador é resolvido passo a passo em `/fase/penaltis`
-(uma cobrança por requisição, com escolha de canto pelo jogador) — os
-demais confrontos da fase continuam resolvidos automaticamente
-(`interativo=False`, dentro de `montar_confrontos_fase`).
+O confronto do jogador é em ida e volta (E-023): `/fase/partida` mostra o
+próximo jogo (ou o último jogado) e `POST /fase/partida/jogar` simula um
+jogo por requisição; só no empate do agregado ele vai para
+`/fase/penaltis` (uma cobrança por requisição, com escolha de canto pelo
+jogador). Os demais confrontos da fase são resolvidos automaticamente
+(ida e volta + pênaltis automáticos, dentro de `montar_confrontos_fase`).
 
 Gravação da carreira (E-018), nos mesmos momentos do terminal e sempre via
 `web.estado.salvar_jogo_em_andamento`: no novo jogo, quando a fase fica
@@ -19,10 +21,19 @@ from typing import Annotated
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from campeonato import montar_confrontos_fase, registro_da_fase, sortear_classificados, total_de_fases
+from campeonato import (
+    agregado_parcial,
+    confronto_ida_e_volta,
+    jogar_proxima_partida,
+    montar_confrontos_fase,
+    registro_da_fase,
+    sortear_classificados,
+    total_de_fases,
+)
 from penaltis import CANTOS, cobranca_time_a, cobranca_time_b, criar_disputa
 from equipe import Equipe
-from estatisticas import confronto_da_final
+from estatisticas import confronto_da_final, nome_fase_curto
+from partida import MANDANTE
 from persistencia import carregar_equipes, gerar_nome_save
 from web.estado import EstadoJogo, iniciar_jogo, obter_jogo, salvar_jogo_em_andamento
 from web.formulario_pesos import contexto_dos_pesos, pesos_do_formulario
@@ -126,17 +137,23 @@ def escolher_time(
 
 
 def _resolver_fase_atual(jogo: EstadoJogo) -> None:
-    """Monta os confrontos da fase atual (a partir de `jogo.classificados`) e
+    """Monta os confrontos da fase atual (a partir de `jogo.classificados`,
+    com os pesos da carreira e a campanha das fases já jogadas, E-023) e
     guarda o resultado em `jogo.fase_atual`, pra `GET /fase` só exibir sem
     recalcular a cada requisição.
 
-    O confronto do jogador (`confronto_pendente`) fica guardado sem vencedor
-    — quem resolve é o fluxo passo a passo de `/fase/penaltis`. Sem confronto
-    pendente (jogador já eliminado), a fase já sai decidida e é fechada na
-    hora (`_fechar_fase`).
+    O confronto do jogador (`confronto_pendente`, já na ordem de mando) fica
+    guardado sem jogo — quem resolve é o fluxo de `/fase/partida` (ida e
+    volta, guardadas em `partidas_jogador`) e, no empate do agregado,
+    `/fase/penaltis`. Sem confronto pendente (jogador já eliminado), a fase
+    já sai decidida e é fechada na hora (`_fechar_fase`).
     """
     nome_fase, confrontos, confronto_pendente, proximos = montar_confrontos_fase(
-        jogo.classificados, jogo.time_escolhido, jogo.campeonato
+        jogo.classificados,
+        jogo.time_escolhido,
+        jogo.campeonato,
+        pesos=jogo.pesos,
+        fases_da_temporada=jogo.fases_da_temporada,
     )
 
     jogo.fase_atual = {
@@ -144,6 +161,7 @@ def _resolver_fase_atual(jogo: EstadoJogo) -> None:
         "confrontos": confrontos,
         "confronto_pendente": confronto_pendente,
         "proximos": proximos,
+        "partidas_jogador": [],
     }
 
     if confronto_pendente is None:
@@ -227,9 +245,10 @@ def tela_fase(request: Request):
     decididos. Calcula a fase na primeira visita; visitas seguintes (sem
     passar por `POST /fase/seguir`) reexibem o mesmo resultado já guardado.
 
-    Se a fase ainda tiver o confronto do jogador pendente, redireciona pra
-    `/fase/penaltis` em vez de exibir — essa tela só mostra fases já
-    totalmente decididas.
+    Se a fase ainda tiver o confronto do jogador pendente, redireciona em
+    vez de exibir — essa tela só mostra fases já totalmente decididas: pra
+    `/fase/penaltis` se a ida e a volta já foram jogadas (agregado
+    empatado), senão pra `/fase/partida` (E-023).
 
     Com a temporada encerrada (campeão coroado e "Seguir" já clicado),
     redireciona pra `/campeao`: não há próxima fase a montar (ex.: botão
@@ -246,7 +265,8 @@ def tela_fase(request: Request):
         _resolver_fase_atual(jogo)
 
     if jogo.fase_atual["confronto_pendente"] is not None:
-        return RedirectResponse(url="/fase/penaltis", status_code=303)
+        destino = "/fase/penaltis" if _aguardando_penaltis(jogo.fase_atual) else "/fase/partida"
+        return RedirectResponse(url=destino, status_code=303)
 
     confrontos = jogo.fase_atual["confrontos"]
     confronto_jogador, outros_confrontos = _separar_confronto_do_jogador(jogo, confrontos)
@@ -266,6 +286,198 @@ def tela_fase(request: Request):
             "nome_save": jogo.nome_save,
         },
     )
+
+
+ROTULOS_DOS_JOGOS = ("Jogo de ida", "Jogo de volta")
+"""Rótulo de cada jogo do confronto, pela posição em `partidas_jogador`."""
+
+
+def _partidas_do_jogador(fase_atual: dict) -> list:
+    """Jogos do confronto do jogador já disputados na fase (`[]`, `[ida]`
+    ou `[ida, volta]`, `partida.Partida` com os minutos dos gols)."""
+    return fase_atual.get("partidas_jogador", [])
+
+
+def _aguardando_penaltis(fase_atual: dict) -> bool:
+    """O confronto do jogador já teve a ida e a volta e continua pendente —
+    só acontece com o agregado empatado (o decidido fecha na hora)."""
+    return fase_atual["confronto_pendente"] is not None and len(_partidas_do_jogador(fase_atual)) == 2
+
+
+def _concluir_confronto_do_jogador(jogo: EstadoJogo, confronto: tuple) -> None:
+    """Fecha o confronto do jogador já decidido (tupla de 6 de
+    `confronto_ida_e_volta`): registra vitória/eliminação, soma o confronto
+    e o vencedor em `jogo.fase_atual` (o do jogador vai para o fim, como
+    sempre na web), limpa o pendente e a disputa de pênaltis e fecha a fase
+    (`_fechar_fase`, que grava)."""
+    time_a, time_b, vencedor = confronto[:3]
+    perdedor = time_b if vencedor == time_a else time_a
+    vencedor.registrar_vitoria()
+    perdedor.registrar_eliminacao()
+
+    jogo.fase_atual["confrontos"] = jogo.fase_atual["confrontos"] + [confronto]
+    jogo.fase_atual["proximos"] = jogo.fase_atual["proximos"] + [vencedor]
+    jogo.fase_atual["confronto_pendente"] = None
+    jogo.disputa_penaltis = None
+    _fechar_fase(jogo)
+
+
+def _times_do_confronto_do_jogador(fase_atual: dict) -> tuple | None:
+    """`(time_a, time_b)` do confronto do jogador na ordem de mando: o
+    pendente ou, depois de decidido, o mandante/visitante da ida. `None` se
+    o jogador não jogou nesta fase."""
+    if fase_atual["confronto_pendente"] is not None:
+        return fase_atual["confronto_pendente"]
+    partidas = _partidas_do_jogador(fase_atual)
+    if not partidas:
+        return None
+    return partidas[0].mandante, partidas[0].visitante
+
+
+def _partida_para_exibir(partida, indice: int) -> dict:
+    """Dados de uma `Partida` já jogada para `partida.html`: rótulo, times,
+    placar e a lista de gols em ordem de minuto, cada um com o time que
+    marcou (o template não decide de quem é o gol)."""
+    return {
+        "rotulo": ROTULOS_DOS_JOGOS[indice],
+        "mandante": partida.mandante,
+        "visitante": partida.visitante,
+        "gols_mandante": partida.gols_mandante,
+        "gols_visitante": partida.gols_visitante,
+        "gols": [
+            {
+                "minuto": minuto,
+                "lado": lado,
+                "time": partida.mandante if lado == MANDANTE else partida.visitante,
+            }
+            for minuto, lado in partida.gols
+        ],
+    }
+
+
+def _proxima_acao(jogo: EstadoJogo, time_a, time_b) -> dict:
+    """O que o jogador faz depois do que a tela mostra:
+    - `{"tipo": "jogar", "rotulo", "botao", "mandante", "visitante",
+      "em_casa"}` — falta a ida ou a volta;
+    - `{"tipo": "penaltis"}` — ida e volta jogadas, agregado empatado;
+    - `{"tipo": "seguir"}` — confronto decidido (a fase já foi fechada).
+    """
+    fase_atual = jogo.fase_atual
+    if fase_atual["confronto_pendente"] is None:
+        return {"tipo": "seguir"}
+    jogados = len(_partidas_do_jogador(fase_atual))
+    if jogados == 2:
+        return {"tipo": "penaltis"}
+    mandante, visitante = (time_a, time_b) if jogados == 0 else (time_b, time_a)
+    rotulo = ROTULOS_DOS_JOGOS[jogados]
+    return {
+        "tipo": "jogar",
+        "rotulo": rotulo,
+        "botao": f"Começar {rotulo[0].lower()}{rotulo[1:]}",
+        "mandante": mandante,
+        "visitante": visitante,
+        "em_casa": mandante == jogo.time_escolhido,
+    }
+
+
+def _contexto_partida(jogo: EstadoJogo, time_a, time_b) -> dict:
+    """Contexto de `partida.html` (E-023): o último jogo disputado do
+    confronto do jogador (`partida`, ou `None` antes da ida), o agregado
+    parcial/final (`None` antes da ida), os pênaltis do confronto já
+    decidido (`None` se não houve) e a próxima ação."""
+    fase_atual = jogo.fase_atual
+    partidas = _partidas_do_jogador(fase_atual)
+
+    partida = _partida_para_exibir(partidas[-1], len(partidas) - 1) if partidas else None
+    agregado = None
+    if partidas:
+        gols_a, gols_b = agregado_parcial(partidas)
+        agregado = {"gols_a": gols_a, "gols_b": gols_b, "completo": len(partidas) == 2}
+
+    penaltis = None
+    confronto_jogador, _ = _separar_confronto_do_jogador(jogo, fase_atual["confrontos"])
+    if confronto_jogador is not None and len(confronto_jogador) == 6:
+        penaltis = confronto_jogador[5]["penaltis"]
+
+    return {
+        "campeonato": jogo.campeonato,
+        "temporada": jogo.temporada,
+        "time_escolhido": jogo.time_escolhido,
+        "nome_fase": nome_fase_curto(fase_atual["nome_fase"]),
+        "progresso": progresso_da_fase(jogo, len(jogo.classificados)),
+        "time_a": time_a,
+        "time_b": time_b,
+        "partida": partida,
+        "agregado": agregado,
+        "penaltis": penaltis,
+        "proxima_acao": _proxima_acao(jogo, time_a, time_b),
+    }
+
+
+@router.get("/fase/partida")
+def tela_partida(request: Request):
+    """Tela do confronto do jogador em ida e volta (E-023). Só leitura:
+    nunca simula nem grava — recarregar reexibe o mesmo jogo, com os mesmos
+    gols.
+
+    Antes da ida mostra o card do jogo e o botão "Começar jogo de ida";
+    depois de cada jogo mostra o placar, os gols (`<ol class="gols-partida">`
+    com `data-minuto`/`data-lado`, contrato da decisão 8 para o
+    `partida.js` da T16) e a próxima ação: "Começar jogo de volta", "Ir
+    para os pênaltis" (agregado empatado) ou "Seguir" (`/fase`).
+
+    Sem jogo → 404; fase ainda não montada (ou temporada encerrada) →
+    `/fase`, que monta/redireciona; fase sem o jogador → `/fase`.
+    """
+    jogo = obter_jogo()
+    if jogo is None:
+        raise HTTPException(status_code=404, detail="Nenhum jogo em andamento. Comece um novo jogo.")
+    if jogo.fase_atual is None:
+        return RedirectResponse(url="/fase", status_code=303)
+
+    times = _times_do_confronto_do_jogador(jogo.fase_atual)
+    if times is None:
+        return RedirectResponse(url="/fase", status_code=303)
+
+    return templates.TemplateResponse(request, "partida.html", _contexto_partida(jogo, *times))
+
+
+@router.post("/fase/partida/jogar")
+def jogar_partida():
+    """Simula o PRÓXIMO jogo do confronto do jogador (ida com `time_a` em
+    casa, depois volta com `time_b` em casa, com `jogo.pesos`), guarda a
+    `Partida` em `fase_atual["partidas_jogador"]` e volta pra
+    `GET /fase/partida` (PRG).
+
+    Depois da volta: agregado decidido → o confronto é fechado na hora
+    (vitória/eliminação, tupla de 6 e `_fechar_fase`, que grava a fase com
+    os `"detalhes"`); agregado empatado → fica pendente, à espera dos
+    pênaltis (`/fase/penaltis`). Gol fora não desempata.
+
+    Sem jogo ou fase → 404; sem confronto do jogador pendente ou com a ida
+    e a volta já jogadas → 400, sem mudar nada.
+    """
+    jogo = obter_jogo()
+    if jogo is None or jogo.fase_atual is None:
+        raise HTTPException(status_code=404, detail="Nenhuma fase em andamento.")
+
+    fase_atual = jogo.fase_atual
+    pendente = fase_atual["confronto_pendente"]
+    partidas = _partidas_do_jogador(fase_atual)
+    if pendente is None or len(partidas) >= 2:
+        raise HTTPException(status_code=400, detail="Não há jogo do seu time para disputar agora.")
+
+    partidas = partidas + [jogar_proxima_partida(pendente, partidas, jogo.pesos)]
+    fase_atual["partidas_jogador"] = partidas
+
+    if len(partidas) == 2:
+        ida, volta = partidas
+        gols_a, gols_b = agregado_parcial(partidas)
+        if gols_a != gols_b:
+            time_a, time_b = pendente
+            _concluir_confronto_do_jogador(jogo, confronto_ida_e_volta(time_a, time_b, ida, volta))
+
+    return RedirectResponse(url="/fase/partida", status_code=303)
 
 
 def _turno_atual(estado_disputa: dict) -> str:
@@ -306,34 +518,25 @@ def _iniciar_disputa_penaltis(jogo: EstadoJogo, confronto_pendente: tuple) -> No
 
 
 def _concluir_disputa_penaltis(jogo: EstadoJogo) -> None:
-    """Fecha a disputa de pênaltis em andamento: registra vitória/eliminação,
-    soma o confronto decidido em `jogo.fase_atual` (mesmo formato usado
-    pelos confrontos resolvidos automaticamente), limpa
-    `jogo.disputa_penaltis` e fecha a fase (`_fechar_fase`), que agora está
-    decidida.
+    """Fecha a disputa de pênaltis em andamento (empate no agregado,
+    E-023): monta a tupla de 6 com a ida, a volta e os pênaltis
+    (`confronto_ida_e_volta`, pênaltis do ponto de vista do `time_a` do
+    confronto) e fecha o confronto (`_concluir_confronto_do_jogador`:
+    vitória/eliminação, soma na fase, limpa a disputa e `_fechar_fase`).
     """
     disputa = jogo.disputa_penaltis
     estado_disputa = disputa["estado"]
     time_a_original = disputa["time_a_original"]
     time_b_original = disputa["time_b_original"]
-    vencedor = estado_disputa["vencedor"]
 
     if disputa["jogador_e_time_a_original"]:
-        gols_a, gols_b = estado_disputa["gols_a"], estado_disputa["gols_b"]
+        penaltis = (estado_disputa["gols_a"], estado_disputa["gols_b"])
     else:
-        gols_a, gols_b = estado_disputa["gols_b"], estado_disputa["gols_a"]
+        penaltis = (estado_disputa["gols_b"], estado_disputa["gols_a"])
 
-    perdedor = time_b_original if vencedor == time_a_original else time_a_original
-    vencedor.registrar_vitoria()
-    perdedor.registrar_eliminacao()
-
-    jogo.fase_atual["confrontos"] = jogo.fase_atual["confrontos"] + [
-        (time_a_original, time_b_original, vencedor, gols_a, gols_b)
-    ]
-    jogo.fase_atual["proximos"] = jogo.fase_atual["proximos"] + [vencedor]
-    jogo.fase_atual["confronto_pendente"] = None
-    jogo.disputa_penaltis = None
-    _fechar_fase(jogo)
+    ida, volta = _partidas_do_jogador(jogo.fase_atual)
+    confronto = confronto_ida_e_volta(time_a_original, time_b_original, ida, volta, penaltis)
+    _concluir_confronto_do_jogador(jogo, confronto)
 
 
 @router.get("/fase/penaltis")
@@ -344,6 +547,10 @@ def tela_penaltis(request: Request, aleatorio: bool = False):
 
     `?aleatorio=1` só deixa a opção "Aleatório" já marcada no formulário
     (usado depois de um clique sem escolha) — não altera estado nenhum.
+
+    Só existe no empate do agregado (E-023): com a ida ou a volta ainda por
+    jogar, redireciona pra `/fase/partida`; sem confronto pendente, pra
+    `/fase`.
     """
     jogo = obter_jogo()
     if jogo is None or jogo.fase_atual is None:
@@ -352,6 +559,8 @@ def tela_penaltis(request: Request, aleatorio: bool = False):
     confronto_pendente = jogo.fase_atual["confronto_pendente"]
     if confronto_pendente is None:
         return RedirectResponse(url="/fase", status_code=303)
+    if not _aguardando_penaltis(jogo.fase_atual):
+        return RedirectResponse(url="/fase/partida", status_code=303)
 
     if jogo.disputa_penaltis is None:
         _iniciar_disputa_penaltis(jogo, confronto_pendente)
@@ -432,7 +641,7 @@ def seguir_fase():
 
     if jogo.fase_atual["confronto_pendente"] is not None:
         raise HTTPException(
-            status_code=400, detail="Ainda falta decidir a disputa de pênaltis do seu time nesta fase."
+            status_code=400, detail="Ainda falta decidir o confronto do seu time nesta fase."
         )
 
     jogo.classificados = jogo.fase_atual["proximos"]

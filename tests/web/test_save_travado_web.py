@@ -17,8 +17,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import campeonato
 import persistencia
 import web.estado as estado
+from partida import Partida
 from web.main import app
 
 client = TestClient(app)
@@ -104,11 +106,30 @@ def _resolver_disputa(canto="1"):
             return
 
 
+def _partida_sem_gols(mandante, visitante, pesos, rng=None):
+    return Partida(mandante, visitante, 0, 0)
+
+
+def _empatar_confronto_do_jogador():
+    """Monta a fase e joga ida e volta 0x0 (motor trocado): o confronto do
+    jogador fica à espera dos pênaltis (E-023)."""
+    client.get("/fase", follow_redirects=False)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(campeonato, "simular_partida", _partida_sem_gols)
+        for _ in range(2):
+            assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+
+
 def _decidir_fase_atual():
-    """Deixa a fase atual decidida (sem clicar em "Seguir")."""
+    """Deixa a fase atual decidida (sem clicar em "Seguir"): ida, volta e,
+    no empate do agregado, os pênaltis. Nenhuma resposta pode ser 500."""
     resposta = client.get("/fase", follow_redirects=False)
-    if resposta.status_code == 303:
-        _resolver_disputa()
+    while resposta.status_code == 303:
+        if resposta.headers["location"] == "/fase/partida":
+            assert client.get("/fase/partida").status_code == 200
+            assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+        else:
+            _resolver_disputa()
         resposta = client.get("/fase", follow_redirects=False)
     assert resposta.status_code == 200
     return resposta
@@ -334,7 +355,11 @@ def test_carregar_save_entre_temporadas_com_save_travado(monkeypatch):
 
 def test_aviso_em_campeao_penaltis_equipes_e_campeoes(travado):
     _novo_jogo("Campeonato Teste", 901)
-    client.get("/fase", follow_redirects=False)  # monta a fase (2 times = disputa do jogador)
+    client.get("/fase", follow_redirects=False)  # monta a fase (2 times = confronto do jogador)
+    resposta = client.get("/fase/partida")
+    assert resposta.status_code == 200
+    assert _mostra_aviso(resposta.text)
+    _empatar_confronto_do_jogador()
     resposta = client.get("/fase/penaltis")
     assert resposta.status_code == 200
     assert _mostra_aviso(resposta.text)

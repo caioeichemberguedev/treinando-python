@@ -6,13 +6,30 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
+import campeonato
 import catalogo
 import persistencia
 import web.estado as estado
-from partida import Pesos
+from partida import Partida, Pesos
 from web.main import app
 
 client = TestClient(app)
+
+
+def _partida_sem_gols(mandante, visitante, pesos, rng=None):
+    """`simular_partida` falso: sempre 0x0 (agregado empatado)."""
+    return Partida(mandante, visitante, 0, 0)
+
+
+def _empatar_confronto_do_jogador():
+    """Leva o confronto do jogador à disputa de pênaltis (E-023): monta a
+    fase (`GET /fase`) e joga a ida e a volta por `POST /fase/partida/jogar`
+    com o motor trocado por 0x0 — agregado empatado."""
+    client.get("/fase", follow_redirects=False)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(campeonato, "simular_partida", _partida_sem_gols)
+        for _ in range(2):
+            assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
 
 
 def _resolver_disputa_penaltis_ate_o_fim(canto="1"):
@@ -20,6 +37,7 @@ def _resolver_disputa_penaltis_ate_o_fim(canto="1"):
     cobrança, até a disputa terminar e o fluxo redirecionar de volta pra
     `/fase`. Usado quando o teste só precisa que a disputa termine (vitória
     ou derrota do time do jogador não importam), sem controlar o resultado.
+    Pressupõe a ida e a volta já jogadas com o agregado empatado.
     """
     client.get("/fase/penaltis")  # garante que a disputa foi criada
     while True:
@@ -31,14 +49,19 @@ def _resolver_disputa_penaltis_ate_o_fim(canto="1"):
 
 
 def _passar_pela_fase_atual():
-    """Segue o fluxo padrão de uma fase: `GET /fase`; se tiver o confronto do
-    jogador pendente, resolve a disputa de pênaltis antes de reexibir a
-    fase. Retorna a resposta final de `GET /fase` (200).
+    """Segue o fluxo padrão de uma fase: `GET /fase`; enquanto o confronto
+    do jogador estiver pendente, joga a ida e a volta (`/fase/partida`) e,
+    se o agregado empatar, a disputa de pênaltis. Retorna a resposta final
+    de `GET /fase` (200).
     """
     resposta = client.get("/fase", follow_redirects=False)
-    if resposta.status_code == 303:
-        assert resposta.headers["location"] == "/fase/penaltis"
-        _resolver_disputa_penaltis_ate_o_fim()
+    while resposta.status_code == 303:
+        destino = resposta.headers["location"]
+        if destino == "/fase/partida":
+            assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+        else:
+            assert destino == "/fase/penaltis"
+            _resolver_disputa_penaltis_ate_o_fim()
         resposta = client.get("/fase", follow_redirects=False)
     assert resposta.status_code == 200
     return resposta
@@ -169,11 +192,21 @@ def test_campeao_sem_jogo_definido_retorna_404():
     assert resposta.status_code == 404
 
 
-def test_fase_com_confronto_do_jogador_redireciona_para_penaltis():
+def test_fase_com_confronto_do_jogador_redireciona_para_a_partida():
     """Enquanto o confronto do jogador não foi decidido, GET /fase não
-    exibe a fase — redireciona pra /fase/penaltis.
+    exibe a fase — redireciona pra /fase/partida (ida e volta, E-023).
     """
     client.post("/novo-jogo/time", data={"campeonato": "Campeonato Teste", "time": "901"})
+
+    resposta = client.get("/fase", follow_redirects=False)
+
+    assert resposta.status_code == 303
+    assert resposta.headers["location"] == "/fase/partida"
+
+
+def test_fase_com_agregado_empatado_redireciona_para_os_penaltis():
+    client.post("/novo-jogo/time", data={"campeonato": "Campeonato Teste", "time": "901"})
+    _empatar_confronto_do_jogador()
 
     resposta = client.get("/fase", follow_redirects=False)
 
@@ -183,6 +216,7 @@ def test_fase_com_confronto_do_jogador_redireciona_para_penaltis():
 
 def test_tela_penaltis_mostra_o_placar_e_pede_a_escolha_do_jogador():
     client.post("/novo-jogo/time", data={"campeonato": "Campeonato Teste", "time": "901"})
+    _empatar_confronto_do_jogador()
 
     resposta = client.get("/fase/penaltis")
 
@@ -203,6 +237,7 @@ def _iniciar_disputa_de_teste():
     Retorna o estado da disputa (`jogo.disputa_penaltis["estado"]`).
     """
     client.post("/novo-jogo/time", data={"campeonato": "Campeonato Teste", "time": "901"})
+    _empatar_confronto_do_jogador()
     client.get("/fase/penaltis")
     return estado.obter_jogo().disputa_penaltis["estado"]
 
@@ -427,6 +462,7 @@ def test_penaltis_corte_antecipado_decide_o_confronto_do_jogador(monkeypatch):
     assim que fica decidida).
     """
     client.post("/novo-jogo/time", data={"campeonato": "Copa Teste", "time": "905"})
+    _empatar_confronto_do_jogador()
     client.get("/fase/penaltis")  # garante que a disputa foi criada antes do monkeypatch
 
     valores = iter([1, 2, 1, 1] * 3)
@@ -444,14 +480,15 @@ def test_penaltis_corte_antecipado_decide_o_confronto_do_jogador(monkeypatch):
 
     jogo = estado.obter_jogo()
     # O confronto do jogador entra por último (depois do resolvido sozinho).
-    time_a, time_b, vencedor, gols_a, gols_b = jogo.fase_atual["confrontos"][-1]
+    time_a, time_b, vencedor, gols_a, gols_b, detalhe = jogo.fase_atual["confrontos"][-1]
     assert vencedor.id == 905
     assert vencedor.titulos == 0  # título só é contado no campeão da temporada
     assert jogo.campeao is None
+    assert (gols_a, gols_b) == (0, 0)  # agregado das 2 partidas 0x0
     if time_a.id == 905:
-        assert (gols_a, gols_b) == (3, 0)
+        assert detalhe["penaltis"] == (3, 0)
     else:
-        assert (gols_a, gols_b) == (0, 3)
+        assert detalhe["penaltis"] == (0, 3)
 
 
 def test_fluxo_completo_ate_o_campeao_com_dois_times():
@@ -555,20 +592,24 @@ def test_fase_decidida_nos_penaltis_entra_em_ids_com_o_placar_da_disputa():
     assert pendente is not None
     ids_pendente = {pendente[0].id, pendente[1].id}
 
+    _empatar_confronto_do_jogador()
     _resolver_disputa_penaltis_ate_o_fim()
 
     assert len(jogo.fases_da_temporada) == 1
     fase = jogo.fases_da_temporada[0]
     assert fase["nome_fase"] == jogo.fase_atual["nome_fase"]
     assert len(fase["confrontos"]) == 2
-    for confronto in fase["confrontos"]:
+    assert len(fase["detalhes"]) == 2
+    for confronto, detalhe in zip(fase["confrontos"], fase["detalhes"]):
         assert type(confronto) is list
         assert all(type(valor) is int for valor in confronto)
         assert confronto[2] in confronto[:2]
-        assert confronto[3] != confronto[4]
+        assert (confronto[3] != confronto[4]) == (detalhe["penaltis"] is None)
     ultimo = fase["confrontos"][-1]
     assert set(ultimo[:2]) == ids_pendente
-    vencedor = ultimo[0] if ultimo[3] > ultimo[4] else ultimo[1]
+    assert ultimo[3:] == [0, 0]  # agregado 0x0
+    pen_a, pen_b = fase["detalhes"][-1]["penaltis"]
+    vencedor = ultimo[0] if pen_a > pen_b else ultimo[1]
     assert ultimo[2] == vencedor
     assert vencedor in {time.id for time in jogo.fase_atual["proximos"]}
 
@@ -812,6 +853,7 @@ def test_escolher_time_mostra_o_nome_editado_no_catalogo():
 
 def test_penaltis_mostra_nome_e_cores_editados_com_jogo_em_andamento():
     _iniciar_jogo_e_editar_catalogo()
+    _empatar_confronto_do_jogador()
 
     resposta = client.get("/fase/penaltis")
 
@@ -852,6 +894,7 @@ def test_campeao_mostra_nome_e_cores_editados_com_jogo_em_andamento():
 
 def test_telas_de_jogo_com_times_de_teste_seguem_com_o_nome_do_equipes_json():
     client.post("/novo-jogo/time", data={"campeonato": "Campeonato Teste", "time": "901"})
+    _empatar_confronto_do_jogador()
 
     penaltis = client.get("/fase/penaltis")
     _resolver_disputa_penaltis_ate_o_fim()
@@ -1071,7 +1114,7 @@ def test_t8_fase_tem_um_escudo_por_time_sem_coluna_de_vencedor():
 def test_t8_fase_mostra_o_placar_de_cada_confronto():
     resposta = _fase_sem_o_jogador()
 
-    for _, _, _, gols_a, gols_b in resposta.context["confrontos"]:
+    for _, _, _, gols_a, gols_b, _ in resposta.context["confrontos"]:
         assert f'<p class="confronto-placar">{gols_a} x {gols_b}</p>' in resposta.text
 
 

@@ -64,13 +64,17 @@ def _resolver_disputa():
 
 
 def _jogar_fase():
-    """Joga a fase atual (resolvendo a disputa do jogador, se houver), sem
-    seguir."""
+    """Joga a fase atual (ida e volta do jogador e, no empate do agregado,
+    a disputa de pênaltis), sem seguir."""
     resposta = client.get("/fase", follow_redirects=False)
-    if resposta.status_code == 303 and resposta.headers["location"].endswith("/fase/penaltis"):
-        _resolver_disputa()
-    else:
-        assert resposta.status_code == 200
+    while resposta.status_code == 303:
+        if resposta.headers["location"].endswith("/fase/penaltis"):
+            _resolver_disputa()
+        else:
+            assert resposta.headers["location"].endswith("/fase/partida")
+            assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+        resposta = client.get("/fase", follow_redirects=False)
+    assert resposta.status_code == 200
 
 
 def _jogar_e_seguir():
@@ -126,8 +130,9 @@ def test_campeao_coroado_pelo_fluxo_real_nao_conta_em_dobro(semente):
     html = client.get("/carreira").text
 
     _assert_estatisticas(html, jogo.historico, jogo.time_escolhido.id)
-    # Cada time joga no máximo 3 jogos numa copa de 8 (quartas, semi, final).
-    assert int(_celulas(html)["Jogos"]) <= 3
+    # Cada time joga no máximo 3 confrontos numa copa de 8 (quartas, semi,
+    # final), de 2 jogos cada (ida e volta, E-023).
+    assert int(_celulas(html)["Jogos"]) <= 6
     assert _links_do_historico(html) == [(1, 2026)]
     assert "Em andamento" not in html
     assert html.count(">2026<") == 1

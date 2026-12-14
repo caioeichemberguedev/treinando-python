@@ -96,7 +96,7 @@ def test_carregar_save_leva_ao_dashboard_e_o_fluxo_da_fase_funciona():
     """Carregar abre o dashboard (`/carreira`, E-019); de lá, "Jogar próxima
     fase" (`GET /fase`) funciona normalmente — mesma asserção
     usada nos testes do ID-001 (com o time do jogador presente na fase, o
-    fluxo redireciona para a disputa de pênaltis).
+    fluxo redireciona para a partida de ida, E-023).
     """
     _criar_save("1_01_01_2026")
     carregar = client.post("/saves/1_01_01_2026/carregar", follow_redirects=False)
@@ -106,7 +106,7 @@ def test_carregar_save_leva_ao_dashboard_e_o_fluxo_da_fase_funciona():
     resposta = client.get("/fase", follow_redirects=False)
 
     assert resposta.status_code == 303
-    assert resposta.headers["location"] == "/fase/penaltis"
+    assert resposta.headers["location"] == "/fase/partida"
 
 
 def test_carregar_save_com_classificados_none_sorteia_a_partir_do_elenco_base():
@@ -312,16 +312,22 @@ def test_tela_saves_nao_mostra_progresso_salvo(url):
 
 
 def _jogar_ate_o_campeao(jogo):
-    """Joga (pênaltis no canto 1) e segue até a temporada ter campeão."""
+    """Joga (ida, volta e, no empate, pênaltis no canto 1) e segue até a
+    temporada ter campeão."""
     while jogo.campeao is None:
         resposta = client.get("/fase", follow_redirects=False)
-        if resposta.status_code == 303 and resposta.headers["location"] == "/fase/penaltis":
-            client.get("/fase/penaltis")
-            while True:
-                cobranca = client.post("/fase/penaltis", data={"canto": "1"}, follow_redirects=False)
-                assert cobranca.status_code == 303
-                if cobranca.headers["location"] == "/fase":
-                    break
+        while resposta.status_code == 303:
+            if resposta.headers["location"] == "/fase/partida":
+                assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+            else:
+                assert resposta.headers["location"] == "/fase/penaltis"
+                client.get("/fase/penaltis")
+                while True:
+                    cobranca = client.post("/fase/penaltis", data={"canto": "1"}, follow_redirects=False)
+                    assert cobranca.status_code == 303
+                    if cobranca.headers["location"] == "/fase":
+                        break
+            resposta = client.get("/fase", follow_redirects=False)
         seguir = client.post("/fase/seguir", follow_redirects=False)
         assert seguir.status_code == 303
 

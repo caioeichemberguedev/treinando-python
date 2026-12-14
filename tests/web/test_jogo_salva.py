@@ -18,8 +18,10 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+import campeonato
 import persistencia
 import web.estado as estado
+from partida import Partida
 from web.main import app
 
 client = TestClient(app)
@@ -74,11 +76,29 @@ def _resolver_disputa(canto="1"):
             return
 
 
+def _partida_sem_gols(mandante, visitante, pesos, rng=None):
+    return Partida(mandante, visitante, 0, 0)
+
+
+def _empatar_confronto_do_jogador():
+    """Monta a fase e joga ida e volta 0x0 (motor trocado): o confronto do
+    jogador fica à espera dos pênaltis (E-023)."""
+    client.get("/fase", follow_redirects=False)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(campeonato, "simular_partida", _partida_sem_gols)
+        for _ in range(2):
+            assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+
+
 def _decidir_fase_atual():
-    """Deixa a fase atual decidida (sem clicar em "Seguir")."""
+    """Deixa a fase atual decidida (sem clicar em "Seguir"): joga a ida e a
+    volta do jogador e, se o agregado empatar, os pênaltis."""
     resposta = client.get("/fase", follow_redirects=False)
-    if resposta.status_code == 303:
-        _resolver_disputa()
+    while resposta.status_code == 303:
+        if resposta.headers["location"] == "/fase/partida":
+            client.post("/fase/partida/jogar", follow_redirects=False)
+        else:
+            _resolver_disputa()
         resposta = client.get("/fase", follow_redirects=False)
     assert resposta.status_code == 200
     return resposta
@@ -161,7 +181,8 @@ def test_final_com_quatro_times_grava_historico_com_duas_fases():
 def _perder_disputa_do_jogador(monkeypatch):
     """Jogador erra todos os chutes (`randint` sempre 1 = goleiro no canto
     1, chute no 1) e o adversário marca todos (chute 1, goleiro do jogador
-    no 2): eliminado por corte antecipado."""
+    no 2): eliminado por corte antecipado. Antes, ida e volta 0x0."""
+    _empatar_confronto_do_jogador()
     client.get("/fase/penaltis")
     with monkeypatch.context() as m:
         m.setattr(random, "randint", lambda a, b: 1)
@@ -279,7 +300,7 @@ def test_fechar_fase_com_campeao_ja_coroado_nao_faz_nada():
 # --- E-019-T6: "Seguir" (substitui "Avançar fase" e "Salvar e sair") ---
 
 
-MENSAGEM_PENDENTE = "Ainda falta decidir a disputa de pênaltis do seu time nesta fase."
+MENSAGEM_PENDENTE = "Ainda falta decidir o confronto do seu time nesta fase."
 
 
 def test_tela_da_fase_tem_um_unico_botao_seguir_e_o_nome_da_carreira():
@@ -362,6 +383,7 @@ def test_seguir_fase_com_confronto_pendente_responde_400_e_nao_mexe_no_save():
 
 def test_seguir_fase_no_meio_da_disputa_responde_400_e_a_disputa_continua():
     jogo = _novo_jogo("Copa Teste", 905)
+    _empatar_confronto_do_jogador()
     assert client.get("/fase", follow_redirects=False).headers["location"] == "/fase/penaltis"
     client.get("/fase/penaltis")
     client.post("/fase/penaltis", data={"canto": "2"}, follow_redirects=False)

@@ -66,13 +66,14 @@ def test_montar_confrontos_fase_sem_time_escolhido_resolve_tudo():
     assert len(proximos_parciais) == 2
 
     pares_resolvidos = {
-        (time_a.nome, time_b.nome) for time_a, time_b, _, _, _ in confrontos_resolvidos
+        frozenset((time_a.nome, time_b.nome)) for time_a, time_b, *_ in confrontos_resolvidos
     }
-    assert pares_resolvidos == {("A", "B"), ("C", "D")}
+    assert pares_resolvidos == {frozenset(("A", "B")), frozenset(("C", "D"))}
 
-    for time_a, time_b, vencedor, gols_a, gols_b in confrontos_resolvidos:
+    for time_a, time_b, vencedor, gols_a, gols_b, detalhe in confrontos_resolvidos:
         assert vencedor in (time_a, time_b)
         assert vencedor in proximos_parciais
+        assert len(detalhe["jogos"]) == 2
 
 
 def test_montar_confrontos_fase_com_time_escolhido_deixa_so_seu_par_pendente():
@@ -87,10 +88,9 @@ def test_montar_confrontos_fase_com_time_escolhido_deixa_so_seu_par_pendente():
     )
 
     assert nome_fase == "Semifinal"
-    assert confronto_pendente == (time_a, time_b)
+    assert set(confronto_pendente) == {time_a, time_b}
     assert len(confrontos_resolvidos) == 1
-    assert confrontos_resolvidos[0][0] == time_c
-    assert confrontos_resolvidos[0][1] == time_d
+    assert {confrontos_resolvidos[0][0], confrontos_resolvidos[0][1]} == {time_c, time_d}
     assert len(proximos_parciais) == 1
     assert proximos_parciais[0] in (time_c, time_d)
 
@@ -108,8 +108,7 @@ def test_montar_confrontos_fase_numero_impar_da_bye_para_ultimo_classificado():
 
     assert confronto_pendente is None
     assert len(confrontos_resolvidos) == 1
-    assert confrontos_resolvidos[0][0] == time_a
-    assert confrontos_resolvidos[0][1] == time_b
+    assert {confrontos_resolvidos[0][0], confrontos_resolvidos[0][1]} == {time_a, time_b}
     assert len(proximos_parciais) == 2
     assert time_c in proximos_parciais
 
@@ -1187,3 +1186,104 @@ def test_gerar_rodadas_retoma_a_fase_parcial_sem_rejogar_a_ida(monkeypatch, caps
     for time in classificados:
         if time.id not in jogador_e_adversario:
             assert (time.financas, time.fas) == financas[time.id]
+
+
+# --- montar_confrontos_fase com ida e volta (E-023-T11) ---
+
+
+def test_montar_confrontos_fase_bots_em_ida_e_volta_com_os_pesos(monkeypatch):
+    """Os confrontos dos outros saem em tuplas de 6 (ida com `time_a` em
+    casa, volta com `time_b`), gols = agregado, pênaltis só no empate e
+    com os pesos recebidos."""
+    random.seed(5)
+    simular_real = campeonato.simular_partida
+    vistos = []
+
+    def espiar(mandante, visitante, pesos, rng=None):
+        vistos.append(pesos)
+        return simular_real(mandante, visitante, pesos, rng)
+
+    monkeypatch.setattr(campeonato, "simular_partida", espiar)
+    pesos = Pesos(forca=9, financas=1, torcida=2, mando=8)
+    classificados = _times(*[f"T{i}" for i in range(1, 9)])
+
+    _, confrontos, pendente, proximos = montar_confrontos_fase(classificados, classificados[0], pesos=pesos)
+
+    assert len(confrontos) == 3
+    assert len(vistos) == 6 and all(p is pesos for p in vistos)
+    for time_a, time_b, vencedor, gols_a, gols_b, detalhe in confrontos:
+        ida, volta = detalhe["jogos"]
+        assert (ida.mandante, ida.visitante) == (time_a, time_b)
+        assert (volta.mandante, volta.visitante) == (time_b, time_a)
+        assert (gols_a, gols_b) == agregado_do_confronto(ida, volta)
+        assert (detalhe["penaltis"] is None) == (gols_a != gols_b)
+    assert proximos == [c[2] for c in confrontos]
+    assert set(pendente) == {classificados[0], classificados[1]}
+
+
+def test_montar_confrontos_fase_registra_vitoria_e_eliminacao_dos_bots(monkeypatch):
+    simular, _ = _partidas_fixas([(2, 0), (0, 0)])  # time_a vence 2x0 no agregado
+    monkeypatch.setattr(campeonato, "simular_partida", simular)
+    a, b = _times("A", "B")
+    antes = {a.id: (a.financas, a.fas), b.id: (b.financas, b.fas)}
+
+    _, confrontos, _, proximos = montar_confrontos_fase([a, b], rng=random.Random(1))
+
+    time_a, time_b, vencedor = confrontos[0][:3]
+    assert vencedor is time_a and proximos == [time_a]
+    assert time_a.financas > antes[time_a.id][0]  # registrar_vitoria
+    assert time_b.financas == antes[time_b.id][0]
+    assert time_b.fas <= antes[time_b.id][1]  # registrar_eliminacao
+
+
+def test_montar_confrontos_fase_sorteio_de_mando_cobre_as_duas_ordens():
+    ordens = set()
+    for semente in range(30):
+        a, b, c, d = _times("A", "B", "C", "D")
+        _, _, pendente, _ = montar_confrontos_fase([a, b, c, d], a, rng=random.Random(semente))
+        ordens.add(pendente[0].nome)
+    assert ordens == {"A", "B"}
+
+
+@pytest.mark.parametrize("melhor", [0, 1])
+def test_montar_confrontos_fase_final_melhor_campanha_manda_a_volta(melhor):
+    """Final (2 times): quem tem mais pontos em `fases_da_temporada` vira
+    `time_b` do pendente — mesma regra do terminal."""
+    x, y = _times("X", "Y")
+    melhor_time = (x, y)[melhor]
+    fases = [_fase_com_pontos(melhor_time.id, 2)]
+
+    for semente in range(10):
+        _, _, pendente, _ = montar_confrontos_fase(
+            [x, y], x, fases_da_temporada=fases, rng=random.Random(semente)
+        )
+        assert pendente[1] is melhor_time
+
+
+def test_jogar_proxima_partida_ida_em_casa_do_time_a_e_volta_do_time_b():
+    a, b = _times("A", "B")
+    rng = random.Random(3)
+
+    ida = campeonato.jogar_proxima_partida((a, b), [], Pesos(), rng)
+    volta = campeonato.jogar_proxima_partida((a, b), [ida], Pesos(), rng)
+
+    assert (ida.mandante, ida.visitante) == (a, b)
+    assert (volta.mandante, volta.visitante) == (b, a)
+
+
+def test_jogar_proxima_partida_sem_terceiro_jogo():
+    a, b = _times("A", "B")
+    jogos = [Partida(a, b, 1, 0), Partida(b, a, 0, 0)]
+
+    with pytest.raises(ValueError):
+        campeonato.jogar_proxima_partida((a, b), jogos, Pesos())
+    assert len(jogos) == 2
+
+
+def test_agregado_parcial_do_ponto_de_vista_do_time_a():
+    a, b = _times("A", "B")
+    ida, volta = Partida(a, b, 2, 1), Partida(b, a, 3, 0)
+
+    assert campeonato.agregado_parcial([]) == (0, 0)
+    assert campeonato.agregado_parcial([ida]) == (2, 1)
+    assert campeonato.agregado_parcial([ida, volta]) == agregado_do_confronto(ida, volta) == (2, 4)

@@ -26,15 +26,19 @@ def ambiente(tmp_path, monkeypatch):
 
 
 def _decidir_fase_atual(cliente):
+    """Ida, volta e, no empate do agregado, pênaltis no canto 1 (E-023)."""
     resposta = cliente.get("/fase", follow_redirects=False)
-    if resposta.status_code == 303:
-        assert resposta.headers["location"] == "/fase/penaltis"
-        cliente.get("/fase/penaltis")
-        while True:
-            r = cliente.post("/fase/penaltis", data={"canto": "1"}, follow_redirects=False)
-            assert r.status_code == 303
-            if r.headers["location"] == "/fase":
-                break
+    while resposta.status_code == 303:
+        if resposta.headers["location"] == "/fase/partida":
+            assert cliente.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+        else:
+            assert resposta.headers["location"] == "/fase/penaltis"
+            cliente.get("/fase/penaltis")
+            while True:
+                r = cliente.post("/fase/penaltis", data={"canto": "1"}, follow_redirects=False)
+                assert r.status_code == 303
+                if r.headers["location"] == "/fase":
+                    break
         resposta = cliente.get("/fase", follow_redirects=False)
     assert resposta.status_code == 200
 

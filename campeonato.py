@@ -315,10 +315,17 @@ def _separar_bye(classificados):
     return None
 
 
-def montar_confrontos_fase(classificados, time_escolhido=None, campeonato=""):
+def montar_confrontos_fase(
+    classificados,
+    time_escolhido=None,
+    campeonato="",
+    pesos=None,
+    fases_da_temporada=None,
+    rng=None,
+):
     """Monta os confrontos de UMA fase a partir de `classificados` e resolve
-    automaticamente (pênaltis não interativos) todo confronto que não
-    envolve `time_escolhido`.
+    automaticamente (ida e volta, `simular_confronto`) todo confronto que
+    não envolve `time_escolhido`.
 
     Diferente de `gerar_rodadas` (generator que percorre a temporada inteira
     e decide o confronto do jogador de forma interativa), esta função cuida
@@ -326,19 +333,27 @@ def montar_confrontos_fase(classificados, time_escolhido=None, campeonato=""):
     o fluxo web, em que esse confronto é resolvido aos poucos, entre
     requisições HTTP.
 
+    Mesma regra de `gerar_rodadas` (E-023): mando de cada par por
+    `decidir_mando` (sorteio; na final, campanha sobre
+    `fases_da_temporada`), partidas com `pesos` (`None` = `Pesos()`) e
+    `registrar_vitoria`/`registrar_eliminacao` para cada confronto
+    resolvido. `rng` vai para o sorteio de mando e para as partidas.
+
     Retorna (nome_fase, confrontos_resolvidos, confronto_pendente,
     proximos_parciais):
-    - `confrontos_resolvidos`: lista de tuplas (time_a, time_b, vencedor,
-      gols_a, gols_b) — mesmo formato usado por `gerar_rodadas` — para cada
-      par que não envolve `time_escolhido`.
+    - `confrontos_resolvidos`: lista de tuplas de 6 (time_a, time_b,
+      vencedor, gols_a, gols_b, detalhe) — mesmo formato de `gerar_rodadas`,
+      gols = agregado — para cada par que não envolve `time_escolhido`.
     - `confronto_pendente`: tupla (time_a, time_b) do par que envolve
-      `time_escolhido`, ainda sem vencedor decidido; `None` se essa fase não
-      tiver o time do jogador.
+      `time_escolhido`, já na ordem de mando (`time_a` manda a ida), ainda
+      sem jogo; `None` se essa fase não tiver o time do jogador.
     - `proximos_parciais`: times que já se sabe que avançam (vencedores dos
       confrontos resolvidos, mais o "bye" quando houver) — falta somar o
       vencedor de `confronto_pendente`, quando ele existir, para fechar a
       próxima fase.
     """
+    pesos = pesos if pesos is not None else Pesos()
+    eh_final = eh_fase_final(classificados)
     classificados = list(classificados)
     avanca_direto = _separar_bye(classificados)
 
@@ -351,19 +366,18 @@ def montar_confrontos_fase(classificados, time_escolhido=None, campeonato=""):
     proximos_parciais = []
 
     for i in range(0, len(classificados), 2):
-        time_a, time_b = classificados[i], classificados[i + 1]
+        time_x, time_y = classificados[i], classificados[i + 1]
+        time_a, time_b = decidir_mando(time_x, time_y, eh_final, fases_da_temporada, rng)
 
-        if time_escolhido in (time_a, time_b):
+        if time_escolhido in (time_x, time_y):
             confronto_pendente = (time_a, time_b)
             continue
 
-        vencedor, gols_a, gols_b = disputa_penaltis(time_a, time_b, interativo=False)
-        perdedor = time_b if vencedor == time_a else time_a
-        vencedor.registrar_vitoria()
-        perdedor.registrar_eliminacao()
+        confronto = simular_confronto(time_a, time_b, pesos, rng)
+        _registrar_resultado(confronto)
 
-        confrontos_resolvidos.append((time_a, time_b, vencedor, gols_a, gols_b))
-        proximos_parciais.append(vencedor)
+        confrontos_resolvidos.append(confronto)
+        proximos_parciais.append(confronto[2])
 
     if avanca_direto is not None:
         proximos_parciais.append(avanca_direto)
@@ -550,6 +564,39 @@ def simular_confronto(time_a, time_b, pesos, rng=None):
         _, pen_a, pen_b = disputa_penaltis(time_a, time_b, interativo=False)
         penaltis = (pen_a, pen_b)
     return confronto_ida_e_volta(time_a, time_b, ida, volta, penaltis)
+
+
+def jogar_proxima_partida(pendente, partidas_jogadas, pesos, rng=None):
+    """Simula o PRÓXIMO jogo de um confronto ida e volta jogado aos poucos
+    (o do jogador na web, E-023) e devolve a `Partida` nova.
+
+    `pendente` = `(time_a, time_b)` na ordem de mando; `partidas_jogadas` =
+    `[]` (falta a ida, `time_a` em casa) ou `[ida]` (falta a volta,
+    `time_b` em casa). Com 2 ou mais jogos levanta `ValueError` — o
+    confronto não tem 3º jogo. Não altera a lista recebida nem registra
+    vitória/eliminação.
+    """
+    time_a, time_b = pendente
+    if len(partidas_jogadas) == 0:
+        return simular_partida(time_a, time_b, pesos, rng)
+    if len(partidas_jogadas) == 1:
+        return simular_partida(time_b, time_a, pesos, rng)
+    raise ValueError("O confronto já teve a ida e a volta: não há outro jogo.")
+
+
+def agregado_parcial(partidas_jogadas):
+    """Agregado `(gols_a, gols_b)` dos jogos já disputados de um confronto
+    (`[]`, `[ida]` ou `[ida, volta]`), com `time_a` = mandante da ida.
+    Sem jogos → `(0, 0)`."""
+    gols_a = gols_b = 0
+    for indice, partida in enumerate(partidas_jogadas):
+        if indice == 0:
+            gols_a += partida.gols_mandante
+            gols_b += partida.gols_visitante
+        else:
+            gols_a += partida.gols_visitante
+            gols_b += partida.gols_mandante
+    return gols_a, gols_b
 
 
 def montar_fase_parcial(nome_fase, confrontos_resolvidos, pendente, partidas_do_jogador):

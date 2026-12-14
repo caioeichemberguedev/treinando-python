@@ -66,7 +66,12 @@ def _novo_jogo(time=IDS_COPA[0]):
 
 
 def _resolver_disputa(canto="1"):
-    """Cobra até a disputa do jogador terminar (volta para `/fase`)."""
+    """Decide o confronto do jogador: joga a ida e a volta e, se o
+    agregado empatar, cobra até a disputa terminar (volta para `/fase`)."""
+    while client.get("/fase", follow_redirects=False).headers.get("location") == "/fase/partida":
+        assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+    if client.get("/fase", follow_redirects=False).headers.get("location") != "/fase/penaltis":
+        return
     client.get("/fase/penaltis")
     while True:
         resposta = client.post("/fase/penaltis", data={"canto": canto}, follow_redirects=False)
