@@ -716,6 +716,7 @@ td {
 
 /* Tabela larga: rola dentro do card, nunca a página (320 px) */
 .tabela-rolavel {
+    position: relative;  /* prende o .visualmente-oculto das células à rolagem do card (M-027) */
     overflow-x: auto;
     margin: var(--espacamento) 0;
     background-color: var(--cor-card);
@@ -2138,6 +2139,542 @@ p.erros {
 
 .bloco-destaque .chip {
     border-color: var(--cor-destaque);
+}
+
+/* Telas ajustáveis (M-027). Daqui até o fim as regras só ajustam o que já foi
+   definido acima, conforme o tamanho da janela: largura extra, barra do botão
+   principal e, por último, janela baixa (notebook). */
+
+/* Tabela dentro do card: a palavra nunca quebra no meio; sem espaço, a
+   tabela rola dentro do card (320/360 px) */
+.tabela-rolavel table {
+    overflow-wrap: normal;
+}
+
+/* Janela larga (M-027): página mais larga e blocos lado a lado. A ordem de
+   leitura e de tab é a do HTML: esquerda primeiro, depois direita. */
+@media (min-width: 48rem) {
+    /* Dashboard: Ficha e Estatísticas dividem a linha inteira */
+    .cards:has(> .card-proximo-jogo) {
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    }
+
+    .metricas-carreira {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    /* "R$ 10,000,000" cabe numa linha no card de escolha do time */
+    .metricas-compactas {
+        grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    }
+
+    /* Formulários: campos lado a lado */
+    .editar-equipe,
+    .pesos-partida {
+        max-width: 52rem;
+    }
+
+    .editar-equipe form {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        column-gap: var(--espacamento);
+    }
+
+    .pesos-partida .grupo-campos {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: calc(var(--espacamento) * 1.5);
+    }
+
+    .editar-equipe form > .acoes-centro,
+    .pesos-partida .grupo-campos > .ajuda {
+        grid-column: 1 / -1;
+    }
+}
+
+@media (min-width: 56rem) {
+    /* Pênaltis: placar e cobranças | escolha do canto */
+    .penaltis {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto 1fr;
+        max-width: 72rem;
+    }
+
+    .penaltis > .card-vez {
+        grid-column: 2;
+        grid-row: 1 / 3;
+    }
+
+    /* Campeão | final, com os botões embaixo */
+    .campeao:has(> .card-final) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        max-width: 72rem;
+    }
+
+    .campeao > .acoes-centro {
+        grid-column: 1 / -1;
+    }
+
+    /* Partida: jogo | agregado e próxima ação. Só depois de o partida.js
+       assumir a tela (ou sem JS): durante o jogo o agregado está fora do DOM,
+       então o card fica centralizado e nada antecipa o resultado. A posição
+       dos cards segue a mesma condição, senão eles pulam ao abrir a tela. */
+    :root:not(.com-js) main:has(> .card-partida):has(> .card-agregado),
+    :root.partida-pronta main:has(> .card-partida):has(> .card-agregado) {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto auto 1fr;
+        column-gap: var(--espacamento);
+        align-items: start;
+    }
+
+    main:has(> .card-partida) > .cabecalho-partida {
+        grid-column: 1 / -1;
+        justify-self: center;
+    }
+
+    :root:not(.com-js) main:has(> .card-agregado) > .card-partida,
+    :root.partida-pronta main:has(> .card-agregado) > .card-partida {
+        grid-column: 1;
+        grid-row: 2 / 4;
+        width: 100%;
+        margin-right: 0;
+    }
+
+    :root:not(.com-js) main:has(> .card-partida) > .card-agregado,
+    :root:not(.com-js) main:has(> .card-partida):has(> .card-agregado) > .proxima-acao,
+    :root.partida-pronta main:has(> .card-partida) > .card-agregado,
+    :root.partida-pronta main:has(> .card-partida):has(> .card-agregado) > .proxima-acao {
+        grid-column: 2;
+        width: 100%;
+        margin-left: 0;
+    }
+}
+
+@media (min-width: 64rem) {
+    /* 8 números em 2 linhas, sem "Aproveitamento" quebrar */
+    .metricas-carreira {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .cards:has(> .card-proximo-jogo),
+    .cards.confrontos,
+    .cards.cards-admin-times {
+        max-width: none;
+    }
+
+    .admin-editar,
+    .card-equipes,
+    .aviso-equipes,
+    .card-historico,
+    .historico-cards {
+        max-width: 64rem;
+    }
+
+    /* Investimento: dinheiro disponível | escolhas e "Investir e seguir" */
+    main:has(> .cards > .card-saldo) {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+        column-gap: var(--espacamento);
+        align-items: start;
+    }
+
+    main:has(> .cards > .card-saldo) > .cabecalho-tela,
+    main:has(> .cards > .card-saldo) > .acoes-centro {
+        grid-column: 1 / -1;
+        justify-self: center;
+    }
+
+    main:has(> .cards > .card-saldo) > .cards {
+        width: 100%;
+    }
+
+    .cards-investimento,
+    .erros-investimento,
+    .avisos-investimento {
+        max-width: none;
+    }
+}
+
+@media (min-width: 75rem) {
+    :root {
+        --largura-pagina: 80rem;
+    }
+
+    main,
+    .opcoes-times {
+        max-width: var(--largura-pagina);
+    }
+
+    .topo {
+        padding-left: max(var(--espacamento), calc((100% - var(--largura-pagina)) / 2 + var(--espacamento)));
+        padding-right: max(var(--espacamento), calc((100% - var(--largura-pagina)) / 2 + var(--espacamento)));
+    }
+
+    .aviso-save-travado {
+        max-width: min(var(--largura-pagina) - 2rem, 100% - 2 * var(--espacamento));
+    }
+
+    /* Ficha do time e conta do investimento em 2 x 2, sem espaço vazio */
+    .metricas-ficha,
+    .card-saldo .metricas {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .metricas-ficha .metrica:first-child,
+    .card-saldo .metrica-total {
+        grid-column: auto;
+    }
+
+    .metricas-ficha dd,
+    .card-saldo .metrica-total dd {
+        font-size: 1.4rem;
+    }
+}
+
+@media (min-width: 110rem) {
+    :root {
+        --largura-pagina: 96rem;
+    }
+}
+
+/* Barra do botão principal (M-027): nas telas longas o grupo do botão gruda no
+   pé da janela. Em janela muito baixa (celular deitado, zoom alto) ela não
+   gruda, para não cobrir o conteúdo. O scroll-padding impede o elemento
+   focado pelo teclado de parar atrás da barra. */
+@media (min-height: 25rem) {
+    html {
+        scroll-padding-bottom: 6rem;
+    }
+
+    .fase-outros ~ .acoes-centro,
+    .card-jogo-jogador ~ .acoes-centro,
+    .pesos-partida ~ .acoes-centro,
+    .pesos-partida form > .acoes-centro,
+    .soma-investimento ~ .acoes-centro,
+    .admin-formulario form > .acoes-centro {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        padding: 0.75rem 0;
+        background-color: var(--cor-fundo);
+        border-top: 1px solid var(--cor-linha);
+    }
+
+    .pesos-partida form > .acoes-centro,
+    .admin-formulario form > .acoes-centro {
+        background-color: var(--cor-card);
+    }
+}
+
+/* 320 px: os dois botões da barra ocupam duas linhas */
+@media (min-height: 25rem) and (max-width: 24rem) {
+    html {
+        scroll-padding-bottom: 9rem;
+    }
+}
+
+/* Janela baixa e larga (M-027): notebook com escala de 125/150%. Compacta
+   espaços, relógio, placares e escudos; nada some, nenhum texto fica abaixo
+   de 0.7rem e os alvos de toque continuam com 44 px. Celular em pé não entra. */
+@media (min-width: 40rem) and (max-height: 45rem) {
+    .topo {
+        padding-top: 0;
+        padding-bottom: 0;
+    }
+
+    main {
+        padding-top: 0.5rem;
+        padding-bottom: 0.5rem;
+    }
+
+    footer {
+        padding: 0.25rem;
+    }
+
+    footer p {
+        margin: 0.25rem 0;
+        font-size: 0.9rem;
+    }
+
+    /* Título e chips na mesma linha */
+    .cabecalho-tela {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 0.25rem 0.75rem;
+        max-width: 60rem;
+        margin: 0.25rem auto 0.75rem;
+    }
+
+    .cabecalho-tela > .rotulo,
+    .cabecalho-tela > .subtitulo {
+        flex-basis: 100%;
+        margin: 0;
+    }
+
+    .cabecalho-tela h1 {
+        margin: 0;
+        font-size: 1.5rem;
+    }
+
+    .cabecalho-tela .chips {
+        margin: 0;
+    }
+
+    .cabecalho-tela .subtitulo {
+        font-size: 0.95rem;
+        line-height: 1.4;
+    }
+
+    .cabecalho-tela h1 .escudo {
+        width: 2rem;
+        height: 2rem;
+    }
+
+    .card {
+        padding: 0.75rem var(--espacamento);
+    }
+
+    .card > h2 {
+        margin-bottom: 0.5rem;
+    }
+
+    .cards {
+        gap: 0.75rem;
+        margin-bottom: var(--espacamento);
+    }
+
+    .metrica {
+        padding: 0.5rem 0.75rem;
+    }
+
+    .placar .time {
+        gap: 0.25rem;
+    }
+
+    .placar .escudo {
+        width: 2.25rem;
+        height: 2.25rem;
+    }
+
+    .placar-agregado .escudo,
+    .placar-final .escudo {
+        width: 1.25rem;
+        height: 1.25rem;
+    }
+
+    .placar-gols {
+        font-size: 2.5rem;
+    }
+
+    .placar-agregado .placar-gols,
+    .placar-final .placar-gols {
+        font-size: 2rem;
+    }
+
+    .placar-lado {
+        gap: 0.25rem;
+    }
+
+    .placar-legenda,
+    .card-agregado .placar-legenda {
+        margin-top: 0.5rem;
+    }
+
+    .jogos-confronto {
+        gap: 0.25rem;
+        margin-top: 0.5rem;
+        padding-top: 0.5rem;
+    }
+
+    .acoes-centro {
+        margin: 0.75rem 0;
+    }
+
+    .opcao-card {
+        gap: 0.5rem;
+        padding: 0.75rem var(--espacamento);
+    }
+
+    /* Dashboard */
+    .proximo-jogo-topo {
+        margin-bottom: 0.5rem;
+    }
+
+    .card-proximo-jogo > p {
+        margin: 0.25rem 0;
+    }
+
+    .card-proximo-jogo .chips-ida-e-volta {
+        margin: 0.5rem 0;
+    }
+
+    .card-proximo-jogo .resultado-ida,
+    .card-proximo-jogo .resultado-agregado {
+        margin: 0 auto 0.25rem;
+    }
+
+    .card-proximo-jogo .resultado-agregado {
+        padding: 0.25rem 0.75rem;
+    }
+
+    /* Partida: relógio e estado na mesma linha; gols do mandante à esquerda e
+       do visitante à direita, para muitos gols ocuparem metade da altura */
+    .card-partida,
+    .card-agregado,
+    .card-pre-jogo,
+    .proxima-acao,
+    .card-jogo-jogador {
+        margin-bottom: 0.75rem;
+    }
+
+    .card-partida {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 0.25rem 0.75rem;
+    }
+
+    .card-partida > h2,
+    .card-partida > .placar,
+    .card-partida > .gols-partida,
+    .card-partida > .placar-legenda,
+    .card-partida > .controles-velocidade {
+        flex-basis: 100%;
+        margin-bottom: 0;
+    }
+
+    /* Largura fixa: "9'" e "Intervalo" não empurram o chip ao lado */
+    .card-partida > .relogio {
+        min-width: 9ch;
+        margin: 0;
+        font-size: 2rem;
+        text-align: right;
+    }
+
+    .card-partida > .chips {
+        min-width: 11rem;
+        margin: 0;
+        justify-content: flex-start;
+    }
+
+    .gols-partida {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-auto-flow: dense;
+        gap: 0.15rem var(--espacamento);
+        max-width: none;
+        margin-top: 0.25rem;
+        padding-top: 0.5rem;
+        font-size: 0.9rem;
+    }
+
+    .gols-partida li[data-lado="mandante"] {
+        grid-column: 1;
+    }
+
+    .gols-partida li[data-lado="visitante"] {
+        grid-column: 2;
+    }
+
+    /* Goleada: os controles grudam no pé da janela se a lista passar dela */
+    .controles-velocidade {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        margin-top: 0;
+        padding: 0.25rem 0;
+        background-color: var(--cor-card);
+    }
+
+    .card-pre-jogo .chips {
+        margin-top: 0.5rem;
+    }
+
+    .card-pre-jogo .acoes-centro {
+        margin-top: 0.5rem;
+    }
+
+    /* Pênaltis */
+    .penaltis,
+    .campeao {
+        gap: 0.75rem;
+        margin: 0.25rem auto 0.75rem;
+    }
+
+    .linha-cobrancas {
+        padding: 0.5rem 0;
+    }
+
+    .escolha-canto legend {
+        margin-bottom: 0.5rem;
+        font-size: 1rem;
+    }
+
+    .opcoes-cantos {
+        margin-bottom: 0.5rem;
+    }
+
+    .opcao-canto {
+        min-height: 2.75rem;
+    }
+
+    /* Campeão */
+    .card-campeao {
+        padding: var(--espacamento);
+    }
+
+    .card-campeao h1 {
+        margin-bottom: 0.5rem;
+        font-size: 1.5rem;
+    }
+
+    .card-campeao .destaque {
+        margin-bottom: 0.5rem;
+        font-size: 1.5rem;
+    }
+
+    .card-campeao .destaque .time {
+        gap: 0.5rem;
+    }
+
+    .card-campeao .destaque .escudo {
+        width: 4rem;
+        height: 4rem;
+    }
+
+    /* Formulários */
+    .editar-equipe,
+    .configuracoes-carreira {
+        margin-top: 0.5rem;
+        margin-bottom: var(--espacamento);
+    }
+
+    .editar-equipe h1,
+    .configuracoes-carreira h1 {
+        margin-bottom: 0.5rem;
+        font-size: 1.4rem;
+    }
+
+    .pesos-partida {
+        margin-top: var(--espacamento);
+    }
+
+    /* Início */
+    .inicio-hero {
+        margin: 0.75rem auto var(--espacamento);
+    }
+
+    .inicio-hero h1 {
+        font-size: 1.75rem;
+    }
+
+    .bloco {
+        min-height: 6rem;
+        padding: 0.75rem var(--espacamento);
+    }
 }
 
 /* Movimento reduzido: o global zera transições e animações sem classe

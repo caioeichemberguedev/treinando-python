@@ -525,3 +525,124 @@ def test_t8_erros_ficam_dentro_do_formulario_antes_dos_campos():
     assert formulario < html.index('<ul class="erros" role="alert">') < html.index("<select")
     assert "card-erro" in html
     assert "card-erro" not in _tela_de_investimento([])
+
+
+# --- M-027: telas ajustáveis à altura e à largura da janela --------------------
+
+JANELA_BAIXA = "(min-width: 40rem) and (max-height: 45rem)"
+
+
+def _midia(css, condicao):
+    """Conteúdo do bloco `@media <condicao>` (casa as chaves, sem comentários)."""
+    sem_comentarios = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    abertura = f"@media {condicao} {{"
+    assert abertura in sem_comentarios, condicao
+    inicio = sem_comentarios.index(abertura) + len(abertura)
+    nivel = 1
+    for posicao, letra in enumerate(sem_comentarios[inicio:], start=inicio):
+        nivel += {"{": 1, "}": -1}.get(letra, 0)
+        if nivel == 0:
+            return sem_comentarios[inicio:posicao]
+    raise AssertionError(f"@media {condicao} sem fechar")
+
+
+def _regras(bloco):
+    """`{seletor: declarações}` de um trecho sem @media aninhado."""
+    regras = {}
+    for seletores, corpo in re.findall(r"([^{}]+)\{([^}]*)\}", bloco):
+        for seletor in seletores.split(","):
+            regras[seletor.strip()] = regras.get(seletor.strip(), "") + corpo
+    return regras
+
+
+def test_m027_janela_baixa_compacta_relogio_placar_e_escudo(css):
+    regras = _regras(_midia(css, JANELA_BAIXA))
+
+    assert "font-size: 2rem" in regras[".card-partida > .relogio"]
+    assert "font-size: 2.5rem" in regras[".placar-gols"]
+    assert "width: 2.25rem" in regras[".placar .escudo"]
+    assert "height: 2.25rem" in regras[".placar .escudo"]
+
+
+def test_m027_janela_baixa_nao_esconde_nem_encolhe_demais(css):
+    bloco = _midia(css, JANELA_BAIXA)
+
+    assert "display: none" not in bloco
+    assert "visibility" not in bloco
+    assert not re.search(r"\b(zoom|scale)\b", bloco)
+    tamanhos = [float(valor) for valor in re.findall(r"font-size:\s*([\d.]+)rem", bloco)]
+    assert tamanhos and min(tamanhos) >= 0.9
+    alturas = _regras(bloco)
+    assert "min-height" not in alturas.get(".botao", "")
+    assert "min-height: 2.75rem" in alturas[".opcao-canto"]
+
+
+def test_m027_janela_baixa_vem_depois_das_regras_base_e_antes_do_movimento(css):
+    baixa = css.index(f"@media {JANELA_BAIXA}")
+
+    assert css.index("/* Tela inicial em blocos") < baixa
+    assert baixa < css.index("@media (prefers-reduced-motion: reduce)")
+
+
+BARRAS = [
+    ".fase-outros ~ .acoes-centro",
+    ".card-jogo-jogador ~ .acoes-centro",
+    ".pesos-partida ~ .acoes-centro",
+    ".pesos-partida form > .acoes-centro",
+    ".soma-investimento ~ .acoes-centro",
+    ".admin-formulario form > .acoes-centro",
+]
+
+
+@pytest.mark.parametrize("seletor", BARRAS)
+def test_m027_barra_do_botao_principal_gruda_com_fundo_opaco(css, seletor):
+    regra = _regras(_midia(css, "(min-height: 25rem)"))[seletor]
+
+    assert "position: sticky" in regra
+    assert "bottom: 0" in regra
+    assert re.search(r"background-color:\s*var\(--cor-(fundo|card)\)", regra)
+
+
+def test_m027_foco_do_teclado_nao_para_atras_da_barra(css):
+    # A barra tem 1 botão de 2.75rem + 2 x 0.75rem de padding (duas linhas em 320 px).
+    for condicao, minimo in (("(min-height: 25rem)", 4.25), ("(min-height: 25rem) and (max-width: 24rem)", 8)):
+        html = _regras(_midia(css, condicao))["html"]
+        folga = float(re.search(r"scroll-padding-bottom:\s*([\d.]+)rem", html).group(1))
+        assert folga >= minimo
+
+
+def test_m027_tabela_rolavel_prende_o_texto_oculto_das_celulas(css):
+    """Sem `position: relative` o `.visualmente-oculto` (absoluto) faz a página rolar de lado."""
+    assert "position: relative" in _bloco(css, ".tabela-rolavel")
+    assert "overflow-x: hidden" not in css
+
+
+def test_m027_nome_de_time_nao_quebra_no_meio_nas_tabelas(css):
+    regras = re.findall(r"\.tabela-rolavel table\s*\{([^}]*)\}", css)
+
+    assert "overflow-wrap: normal" in regras[-1]
+
+
+def test_m027_pagina_usa_a_largura_extra(css):
+    larga = _regras(_midia(css, "(min-width: 75rem)"))
+
+    assert "--largura-pagina: 80rem" in larga[":root"]
+    assert "max-width: var(--largura-pagina)" in larga["main"]
+
+
+def test_m027_partida_so_fica_em_duas_colunas_com_o_resultado_liberado(css):
+    """Anti-spoiler: enquanto o relógio não assume a tela, o layout não muda."""
+    alvo = "main:has(> .card-partida):has(> .card-agregado)"
+    seletores = [seletor for seletor in _regras(_midia(css, "(min-width: 56rem)")) if seletor.endswith(alvo)]
+
+    assert seletores
+    assert all(s.startswith((":root:not(.com-js) ", ":root.partida-pronta ")) for s in seletores)
+
+
+def test_m027_cards_da_partida_nao_pulam_ao_abrir_a_tela(css):
+    """A posição lado a lado só vale junto com a grade, nunca antes do `partida-pronta`."""
+    finais = ("> .card-partida", "> .card-agregado", "> .proxima-acao")
+    seletores = [seletor for seletor in _regras(_midia(css, "(min-width: 56rem)")) if seletor.endswith(finais)]
+
+    assert len(seletores) == 6
+    assert all(s.startswith((":root:not(.com-js) ", ":root.partida-pronta ")) for s in seletores)
