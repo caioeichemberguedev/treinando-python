@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+
+{% block titulo %}Investimento — Jogo de Futebol{% endblock %}
+
+{% block conteudo %}
+    <header class="cabecalho-tela">
+        <p class="rotulo">Investimento</p>
+        <h1><span class="time">{{ escudo(time_escolhido, 48) }}{{ nome_time(time_escolhido) }}</span></h1>
+        <p class="chips">
+            <span class="chip">{{ campeonato }}</span>
+            <span class="chip chip-acido">Para a temporada {{ proxima_temporada }}</span>
+        </p>
+        <p class="subtitulo">Reforce o time antes da nova temporada. Os rivais também recebem dinheiro e investem.</p>
+    </header>
+
+    <div class="cards">
+        <section class="card card-largo card-saldo">
+            <h2>Dinheiro disponível</h2>
+            <dl class="metricas">
+                <div class="metrica"><dt>Saldo</dt><dd>R$ {{ "{:,}".format(saldo.financas) }}</dd></div>
+                <div class="metrica"><dt>Cota da temporada</dt><dd>R$ {{ "{:,}".format(saldo.cota) }}</dd></div>
+                <div class="metrica"><dt>Bilheteria</dt><dd>R$ {{ "{:,}".format(saldo.bilheteria) }}</dd></div>
+                <div class="metrica"><dt>Total disponível</dt><dd>R$ {{ "{:,}".format(saldo.disponivel) }}</dd></div>
+            </dl>
+            <p>A bilheteria vem da torcida: seus {{ "{:,}".format(time_escolhido.fas) }} torcedores rendem dinheiro todo ano.</p>
+        </section>
+
+        <section class="card card-largo card-investimento{% if erros %} card-erro{% endif %}">
+            <h2>Onde investir</h2>
+
+            {% if erros %}
+                <ul class="erros" role="alert">
+                {% for erro in erros %}
+                    <li>{{ erro }}</li>
+                {% endfor %}
+                </ul>
+            {% endif %}
+
+            {% for aviso in avisos %}
+                <p class="aviso">{{ aviso }}</p>
+            {% endfor %}
+
+            <form method="post" action="{{ url_for('continuar_para_proxima_temporada') }}">
+                <div class="campo">
+                    <label for="campo-pontos-forca">Reforços (força atual: {{ time_escolhido.forca }}/{{ reforcos.forca_maxima }})</label>
+                    <select id="campo-pontos-forca" name="pontos_forca" aria-describedby="ajuda-pontos-forca">
+                    {% for opcao in reforcos.opcoes %}
+                        <option value="{{ opcao.valor }}"{% if opcao.selecionada %} selected{% endif %}>{% if opcao.valor == 0 %}Nenhum reforço{% else %}+{{ opcao.valor }} (força {{ opcao.forca }}) — R$ {{ "{:,}".format(opcao.custo) }}{% endif %}</option>
+                    {% endfor %}
+                    </select>
+                    <p class="ajuda" id="ajuda-pontos-forca">{% if reforcos.preco_do_proximo is none %}A força do time já está no máximo.{% else %}O próximo ponto de força custa R$ {{ "{:,}".format(reforcos.preco_do_proximo) }} e cada ponto é mais caro que o anterior.{% endif %}</p>
+                </div>
+                <div class="campo">
+                    <label for="campo-pacotes-marketing">Marketing (torcida atual: {{ "{:,}".format(time_escolhido.fas) }})</label>
+                    <select id="campo-pacotes-marketing" name="pacotes_marketing" aria-describedby="ajuda-pacotes-marketing">
+                    {% for opcao in marketing.opcoes %}
+                        <option value="{{ opcao.valor }}"{% if opcao.selecionada %} selected{% endif %}>{% if opcao.valor == 0 %}Nenhum pacote{% else %}{{ opcao.valor }} {% if opcao.valor == 1 %}pacote{% else %}pacotes{% endif %} (+{{ "{:,}".format(opcao.torcedores) }} torcedores) — R$ {{ "{:,}".format(opcao.custo) }}{% endif %}</option>
+                    {% endfor %}
+                    </select>
+                    <p class="ajuda" id="ajuda-pacotes-marketing">Cada pacote custa R$ {{ "{:,}".format(marketing.preco_do_pacote) }}, traz {{ "{:,}".format(marketing.torcedores_por_pacote) }} torcedores e rende mais R$ {{ "{:,}".format(marketing.renda_por_pacote) }} de bilheteria por ano, a partir da próxima virada. Limite de {{ marketing.limite }} pacotes por temporada.</p>
+                </div>
+                <p class="ajuda">A soma dos dois investimentos precisa caber no total disponível.</p>
+                <div class="acoes-centro">
+                    <button type="submit" class="botao">Investir e seguir</button>
+                </div>
+            </form>
+        </section>
+    </div>
+
+    <div class="acoes-centro">
+        <form method="post" action="{{ url_for('continuar_para_proxima_temporada') }}">
+            <button type="submit" class="botao botao-secundario">Pular e guardar o dinheiro</button>
+        </form>
+        <a class="botao botao-secundario" href="{{ url_for('tela_carreira') }}">Voltar à carreira</a>
+    </div>
+{% endblock %}

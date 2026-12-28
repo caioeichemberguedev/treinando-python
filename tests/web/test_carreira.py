@@ -230,7 +230,7 @@ def test_eliminado_sem_fases_registradas_mostra_eliminado_nesta_temporada():
 # --- Campeão coroado -------------------------------------------------------
 
 
-def test_campeao_coroado_mostra_temporada_encerrada_e_form_para_continuar():
+def test_campeao_coroado_mostra_temporada_encerrada_e_link_para_investir():
     times = _times(4)
     jogo = estado.iniciar_jogo("Copa Teste", times[0], 2026, [times[1]])
     jogo.campeao = times[1]
@@ -240,8 +240,8 @@ def test_campeao_coroado_mostra_temporada_encerrada_e_form_para_continuar():
     assert "Temporada 2026 encerrada." in html
     assert times[1].nome in html
     assert "Você foi campeão!" not in html
-    assert re.search(r'<form method="post" action="[^"]*/campeao/continuar">', html)
-    assert "Ir para a temporada 2027" in html
+    assert '<a class="botao" href="http://testserver/carreira/investimento">Ir para a temporada 2027</a>' in html
+    assert "/campeao/continuar" not in html  # o dashboard não pula o investimento
     assert "Jogar próxima fase" not in html
 
 
@@ -691,7 +691,7 @@ def test_temporada_encerrada_com_outro_campeao_tem_chip_sem_destaque_no_card():
     assert '<span class="chip chip-destaque">Fim da temporada</span>' in proximo
     assert "Temporada 2026 encerrada." in proximo
     assert "Você foi campeão!" not in proximo
-    assert re.search(r'<form method="post" action="[^"]*/campeao/continuar">', proximo)
+    assert '<a class="botao" href="http://testserver/carreira/investimento">Ir para a temporada 2027</a>' in proximo
     assert "Jogar próxima fase" not in html
 
 

@@ -107,6 +107,11 @@ class EstadoJogo:
     Serve para regravar o mesmo retrato com outros pesos (tela de
     configurações da carreira) sem montar um retrato inconsistente no meio
     da fase. `None` enquanto nada foi gravado.
+
+    `resumo_investimento` é o que mudou na última virada de temporada
+    (E-024): `{"jogador": Evolucao, "rivais": [Evolucao, ...], "saldo"}`,
+    com os rivais que mais cresceram. O dashboard mostra até a primeira fase
+    da temporada nova fechar. Só em memória: some ao recarregar a carreira.
     """
 
     campeonato: str
@@ -123,6 +128,7 @@ class EstadoJogo:
     save_pendente: tuple | None = None
     pesos: Pesos = field(default_factory=Pesos)
     ultimo_retrato: tuple | None = None
+    resumo_investimento: dict | None = None
 
 
 _jogo_atual: EstadoJogo | None = None

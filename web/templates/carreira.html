@@ -69,9 +69,7 @@
             {% endif %}
             <div class="acoes-centro">
                 {% if proximo_jogo.situacao == "encerrada" %}
-                    <form method="post" action="{{ url_for('continuar_para_proxima_temporada') }}">
-                        <button type="submit" class="botao">Ir para a temporada {{ temporada + 1 }}</button>
-                    </form>
+                    <a class="botao" href="{{ url_for('tela_investimento') }}">Ir para a temporada {{ temporada + 1 }}</a>
                 {% elif proximo_jogo.ida_e_volta and proximo_jogo.ida_e_volta.agregado %}
                     {#- Ida e volta jogadas, agregado empatado: o /fase leva aos pênaltis. #}
                     <a class="botao" href="{{ url_for('tela_fase') }}">Ir para os pênaltis</a>
@@ -80,6 +78,45 @@
                 {% endif %}
             </div>
         </section>
+
+        {% if resumo_investimento %}
+        {% set do_jogador = resumo_investimento.jogador %}
+        <section class="card card-largo card-resumo-investimento">
+            <h2>Resumo dos investimentos</h2>
+            {% if do_jogador.gasto == 0 %}
+                <p>Você guardou o dinheiro nesta virada.</p>
+            {% endif %}
+            <dl class="metricas">
+                <div class="metrica"><dt>Força</dt><dd>{{ do_jogador.forca_antes }} → {{ do_jogador.forca_depois }}</dd></div>
+                <div class="metrica"><dt>Torcida</dt><dd>{{ "{:,}".format(do_jogador.torcida_antes) }} → {{ "{:,}".format(do_jogador.torcida_depois) }}</dd></div>
+                <div class="metrica"><dt>Gasto</dt><dd>R$ {{ "{:,}".format(do_jogador.gasto) }}</dd></div>
+                <div class="metrica"><dt>Saldo depois da virada</dt><dd>R$ {{ "{:,}".format(resumo_investimento.saldo) }}</dd></div>
+            </dl>
+            {% if resumo_investimento.rivais %}
+                <h3>Rivais que mais cresceram</h3>
+                <div class="tabela-rolavel">
+                    <table class="tabela-rivais-investimento">
+                        <thead>
+                            <tr>
+                                <th scope="col">Time</th>
+                                <th scope="col">Força</th>
+                                <th scope="col">Torcida</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        {% for rival in resumo_investimento.rivais %}
+                            <tr>
+                                <td><span class="time">{{ escudo(rival.id_time, 20) }}{{ nome_time(rival.id_time) }}</span></td>
+                                <td>{{ rival.forca_antes }} → {{ rival.forca_depois }}</td>
+                                <td>{{ "{:,}".format(rival.torcida_antes) }} → {{ "{:,}".format(rival.torcida_depois) }}</td>
+                            </tr>
+                        {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% endif %}
+        </section>
+        {% endif %}
 
         <section class="card">
             <h2>Ficha do time</h2>

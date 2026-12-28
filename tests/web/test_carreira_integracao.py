@@ -464,6 +464,8 @@ def test_voltar_ao_menu_e_continuar_mostra_o_mesmo_dashboard():
     nome_save = jogo.nome_save
     _jogar_temporada_pelo_dashboard(_disputar_no_canto_1)
     client.post("/campeao/continuar", follow_redirects=False)
+    assert "Resumo dos investimentos" in _dashboard()
+    jogo.resumo_investimento = None  # só em memória: não volta ao recarregar (E-024)
     html_antes = _dashboard()
 
     # "Voltar ao menu" só navega: o jogo segue em memória, nada muda.

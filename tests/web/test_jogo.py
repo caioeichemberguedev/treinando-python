@@ -10,6 +10,7 @@ import campeonato
 import catalogo
 import persistencia
 import web.estado as estado
+from investimento import dinheiro_disponivel
 from partida import Partida, Pesos
 from web.main import app
 
@@ -683,12 +684,17 @@ def test_continuar_para_proxima_temporada_preserva_a_progressao_das_equipes():
     financas_apos_titulo = campeao.financas
     assert financas_apos_titulo > 1_000_000  # prêmio de vitória + prêmio de título, somados ao valor inicial
 
+    disponivel = dinheiro_disponivel(campeao)
     client.post("/campeao/continuar")
 
     jogo = estado.obter_jogo()
     equipe_na_nova_temporada = next(time for time in jogo.classificados if time == campeao)
     assert equipe_na_nova_temporada is campeao  # mesmo objeto, progressão preservada
-    assert equipe_na_nova_temporada.financas == financas_apos_titulo
+    # O campeão pode ser o rival, que investe na virada (E-024): o saldo parte
+    # do que ele ganhou, menos o que gastou.
+    resumo = jogo.resumo_investimento
+    evolucao = next(e for e in [resumo["jogador"], *resumo["rivais"]] if e.id_time == campeao.id)
+    assert equipe_na_nova_temporada.financas == disponivel - evolucao.gasto
 
 
 def test_completar_duas_temporadas_acumula_dois_itens_no_historico():
@@ -1333,8 +1339,8 @@ def test_t10_campeao_tem_seguir_primario_e_voltar_secundario():
 
     texto = client.get("/campeao").text
 
-    assert '<form method="post" action="http://testserver/campeao/continuar">' in texto
-    assert '<button type="submit" class="botao">Seguir</button>' in texto
+    assert '<a class="botao" href="http://testserver/carreira/investimento">Seguir</a>' in texto
+    assert "/campeao/continuar" not in texto  # "Seguir" não pula o investimento
     assert re.search(r'<a class="botao botao-secundario" href="[^"]*/">Voltar ao início</a>', texto)
     assert 'class="acoes-centro"' in texto
 

@@ -44,9 +44,7 @@
         {% endif %}
 
         <div class="acoes-centro">
-            <form method="post" action="{{ url_for('continuar_para_proxima_temporada') }}">
-                <button type="submit" class="botao">Seguir</button>
-            </form>
+            <a class="botao" href="{{ url_for('tela_investimento') }}">Seguir</a>
             <a class="botao botao-secundario" href="{{ url_for('inicio') }}">Voltar ao início</a>
         </div>
     </div>

@@ -11,7 +11,8 @@ jogador). Os demais confrontos da fase são resolvidos automaticamente
 Gravação da carreira (E-018), nos mesmos momentos do terminal e sempre via
 `web.estado.salvar_jogo_em_andamento`: no novo jogo, quando a fase fica
 decidida (`_fechar_fase` — a final já coroa o campeão e grava a próxima
-temporada) e ao seguir para a próxima temporada. No meio da fase (E-023),
+temporada) e ao virar a temporada (`POST /campeao/continuar`, que também
+aplica os investimentos, E-024). No meio da fase (E-023),
 o fim da ida do jogador e a volta com o agregado empatado gravam a fase
 parcial (`_gravar_fase_parcial`); fechar a fase grava sem ela (apaga a
 gravada), e carregar um save com fase parcial continua dali
@@ -40,11 +41,12 @@ from campeonato import (
 from penaltis import CANTOS, cobranca_time_a, cobranca_time_b, criar_disputa
 from equipe import Equipe
 from estatisticas import confronto_da_final, nome_fase_curto
+from investimento import Compra, erros_da_compra, rivais_que_mais_cresceram, virar_temporada
 from partida import MANDANTE
 from persistencia import carregar_equipes, gerar_nome_save
 from web.estado import EstadoJogo, iniciar_jogo, obter_jogo, salvar_jogo_em_andamento
 from web.formulario_pesos import contexto_dos_pesos, pesos_do_formulario
-from web.rotas.carreira import progresso_da_fase
+from web.rotas.carreira import progresso_da_fase, renderizar_investimento
 from web.templates_config import templates
 
 router = APIRouter(tags=["jogo"])
@@ -743,23 +745,76 @@ def tela_campeao(request: Request):
     )
 
 
+MAXIMO_DE_DIGITOS = 6
+"""Tamanho máximo do número no formulário de investimento: bem acima de
+qualquer compra possível, e evita converter textos gigantes."""
+
+
+def _ler_quantidade(texto: str) -> int | None:
+    """Converte uma quantidade do formulário (já sem espaços): em branco
+    vale 0; `None` se não for um inteiro a partir de 0. Só dígitos ASCII:
+    "²" passa em `isdigit()`, mas `int()` não converte."""
+    if not texto:
+        return 0
+    if texto.isascii() and texto.isdecimal() and len(texto) <= MAXIMO_DE_DIGITOS:
+        return int(texto)
+    return None
+
+
+def _ler_compra(jogo: EstadoJogo, pontos_forca: str, pacotes_marketing: str) -> tuple[Compra | None, list[str]]:
+    """`(Compra, [])` com a compra do jogador já validada, ou `(None, erros)`."""
+    pontos = _ler_quantidade(pontos_forca)
+    pacotes = _ler_quantidade(pacotes_marketing)
+    erros = []
+    if pontos is None:
+        erros.append("Reforços: escolha uma das opções da lista.")
+    if pacotes is None:
+        erros.append("Marketing: escolha uma das opções da lista.")
+    if erros:
+        return None, erros
+    compra = Compra(pontos_forca=pontos, pacotes_marketing=pacotes)
+    erros = erros_da_compra(jogo.time_escolhido, compra)
+    return (None, erros) if erros else (compra, [])
+
+
 @router.post("/campeao/continuar")
-def continuar_para_proxima_temporada():
-    """Segue direto para a próxima temporada da mesma carreira, sem passar
-    pelo terminal: sorteia uma nova ordem de classificados a partir do
-    roster completo do campeonato (`jogo.times_do_campeonato` — os mesmos
-    objetos `Equipe` mutados ao longo da temporada anterior, não um elenco
-    novo recarregado do arquivo), incrementa a temporada e zera a
-    fase/campeão atuais — espelha o que `menu_pos_temporada` faz quando o
-    jogador escolhe "Seguir para a próxima temporada" no terminal. Grava a
-    nova temporada já sorteada no mesmo save e segue pro dashboard da
-    carreira (`/carreira`), já na nova temporada.
+def continuar_para_proxima_temporada(
+    request: Request,
+    pontos_forca: Annotated[str, Form()] = "",
+    pacotes_marketing: Annotated[str, Form()] = "",
+):
+    """Vira a temporada da carreira (E-024): paga cota e bilheteria a todos,
+    aplica a compra do jogador e as dos rivais, sorteia o chaveamento e
+    grava uma vez só a temporada nova. Segue para o dashboard (`/carreira`).
+
+    Campos ausentes ou em branco valem 0; sem nenhum, é "pular". Compra
+    inválida → a tela de investimento com `.erros` e status 400, sem mudar
+    nada. Sem campeão (inclusive ao repetir o POST) → 404.
+
+    Tudo é feito sobre `jogo.times_do_campeonato`, os mesmos objetos
+    `Equipe` da temporada que acabou. Com o save travado a virada vale em
+    memória e o retrato pendente já é o da temporada nova: tentar de novo só
+    grava, não investe outra vez.
     """
     jogo = obter_jogo()
     if jogo is None or jogo.campeao is None:
         raise HTTPException(status_code=404, detail="Nenhum campeão definido ainda.")
 
+    pontos_forca, pacotes_marketing = pontos_forca.strip(), pacotes_marketing.strip()
+    compra, erros = _ler_compra(jogo, pontos_forca, pacotes_marketing)
+    if compra is None:
+        return renderizar_investimento(
+            request, jogo, pontos_forca, pacotes_marketing, erros, status_code=400
+        )
+
     times = jogo.times_do_campeonato
+    id_jogador = jogo.time_escolhido.id
+    evolucoes = virar_temporada(times, jogo.time_escolhido, compra)
+    jogo.resumo_investimento = {
+        "jogador": next(evolucao for evolucao in evolucoes if evolucao.id_time == id_jogador),
+        "rivais": rivais_que_mais_cresceram(evolucoes, id_jogador),
+        "saldo": jogo.time_escolhido.financas,
+    }
 
     jogo.temporada += 1
     jogo.classificados = sortear_classificados(times)

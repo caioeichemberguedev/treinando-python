@@ -415,11 +415,12 @@ def test_regravar_retrato_atrasado_e_recarregar_nao_paga_premio_em_dobro(monkeyp
     """Com a fase seguinte já montada na memória (bots premiados), regrava o
     retrato antigo e recarrega, em toda fase de duas temporadas. O saldo de
     cada um dos 16 times, eliminados inclusive, tem que bater com o
-    histórico: um prêmio por vitória."""
+    histórico: um prêmio por vitória, mais o que a virada pagou e gastou."""
     random.seed(semente)
     nome_save = _novo_jogo_web().nome_save
     salvar_real = persistencia.salvar_jogo
     retratos_atrasados = 0
+    saldo_das_viradas = dict.fromkeys(range(1, 17), 0)
 
     def travado(*args, **kwargs):
         raise persistencia.SaveTravado(persistencia.MENSAGEM_SAVE_TRAVADO)
@@ -444,8 +445,11 @@ def test_regravar_retrato_atrasado_e_recarregar_nao_paga_premio_em_dobro(monkeyp
 
         jogo = estado.obter_jogo()
         saldos = {time.id: time.financas for time in jogo.times_do_campeonato}
-        assert saldos == _financas_pelo_historico(jogo.historico)
+        premios = _financas_pelo_historico(jogo.historico)
+        assert saldos == {id_time: premios[id_time] + saldo_das_viradas[id_time] for id_time in premios}
         client.post("/campeao/continuar", follow_redirects=False)
+        for time in jogo.times_do_campeonato:
+            saldo_das_viradas[time.id] += time.financas - saldos[time.id]
 
     assert len(jogo.historico) == 2
     # Só há retrato atrasado enquanto o jogador está vivo na fase seguinte.

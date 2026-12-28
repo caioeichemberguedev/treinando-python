@@ -15,6 +15,10 @@ volta para o dashboard (PRG).
 motor de partida da carreira. O POST regrava o MESMO retrato da última
 gravação (`save_pendente`, se houver, senão `ultimo_retrato`) com os pesos
 novos. Só os dois POSTs deste módulo gravam.
+
+`GET /carreira/investimento` (E-024) mostra a etapa de investimento entre
+temporadas. Só lê: quem aplica a compra, sorteia e grava é
+`POST /campeao/continuar` (`web/rotas/jogo.py`).
 """
 
 from typing import Annotated
@@ -35,6 +39,22 @@ from estatisticas import (
     resumo_da_carreira,
     temporada_completa,
 )
+from investimento import (
+    COTA_POR_TEMPORADA,
+    FORCA_MAXIMA,
+    LIMITE_PACOTES_MARKETING,
+    PRECO_PACOTE_MARKETING,
+    RENDA_POR_TORCEDOR,
+    TORCEDORES_POR_PACOTE,
+    Compra,
+    custo_da_compra,
+    custo_do_ponto,
+    dinheiro_disponivel,
+    maximo_de_pacotes,
+    maximo_de_pontos,
+    renda_de_bilheteria,
+)
+from partida import Pesos
 from web.estado import EstadoJogo, obter_jogo, salvar_jogo_em_andamento
 from web.formulario_pesos import contexto_dos_pesos, pesos_do_formulario, valores_dos_pesos
 from web.templates_config import templates
@@ -260,8 +280,111 @@ def tela_carreira(request: Request):
             "nome_save": jogo.nome_save,
             "proximo_jogo": _proximo_jogo(jogo),
             "estatisticas": _estatisticas(jogo),
+            "resumo_investimento": _resumo_do_investimento(jogo),
         },
     )
+
+
+def _resumo_do_investimento(jogo: EstadoJogo) -> dict | None:
+    """`jogo.resumo_investimento` enquanto a temporada nova não tem fase
+    fechada; depois disso, `None`."""
+    return None if jogo.fases_da_temporada else jogo.resumo_investimento
+
+
+def _avisos_do_investimento(pesos: Pesos) -> list[str]:
+    """Avisos da etapa de investimento, conforme os pesos da carreira."""
+    if pesos.financas > 0:
+        avisos = ["Guardar uma reserva também ajuda nas partidas, mas pouco."]
+    else:
+        avisos = ["O peso das finanças é 0: o dinheiro guardado não muda as partidas."]
+    if pesos.forca == 0:
+        avisos.append("O peso da força é 0: reforços não mudam as partidas.")
+    if pesos.torcida == 0:
+        avisos.append(
+            "O peso da torcida é 0: marketing não muda as partidas, mas continua rendendo bilheteria todo ano."
+        )
+    return avisos
+
+
+def renderizar_investimento(
+    request: Request,
+    jogo: EstadoJogo,
+    pontos_forca: str = "",
+    pacotes_marketing: str = "",
+    erros: list[str] | None = None,
+    status_code: int = 200,
+):
+    """Renderiza `investimento.html`. Só lê o estado.
+
+    Cada `<select>` traz só o que cabe no dinheiro disponível; a soma dos
+    dois é conferida no POST. `pontos_forca` e `pacotes_marketing` são os
+    textos recebidos, para a tela voltar com a mesma escolha quando há erro.
+
+    Usado também por `web/rotas/jogo.py` (`POST /campeao/continuar`).
+    """
+    time = jogo.time_escolhido
+    disponivel = dinheiro_disponivel(time)
+    opcoes_de_forca = [
+        {
+            "valor": pontos,
+            "forca": time.forca + pontos,
+            "custo": custo_da_compra(time.forca, Compra(pontos_forca=pontos)),
+            "selecionada": str(pontos) == pontos_forca,
+        }
+        for pontos in range(maximo_de_pontos(time.forca, disponivel) + 1)
+    ]
+    opcoes_de_marketing = [
+        {
+            "valor": pacotes,
+            "torcedores": pacotes * TORCEDORES_POR_PACOTE,
+            "custo": custo_da_compra(time.forca, Compra(pacotes_marketing=pacotes)),
+            "selecionada": str(pacotes) == pacotes_marketing,
+        }
+        for pacotes in range(maximo_de_pacotes(disponivel) + 1)
+    ]
+    return templates.TemplateResponse(
+        request,
+        "investimento.html",
+        {
+            "campeonato": jogo.campeonato,
+            "proxima_temporada": jogo.temporada + 1,
+            "time_escolhido": time,
+            "saldo": {
+                "financas": time.financas,
+                "cota": COTA_POR_TEMPORADA,
+                "bilheteria": renda_de_bilheteria(time),
+                "disponivel": disponivel,
+            },
+            "reforcos": {
+                "opcoes": opcoes_de_forca,
+                "forca_maxima": FORCA_MAXIMA,
+                "preco_do_proximo": custo_do_ponto(time.forca + 1) if time.forca < FORCA_MAXIMA else None,
+            },
+            "marketing": {
+                "opcoes": opcoes_de_marketing,
+                "preco_do_pacote": PRECO_PACOTE_MARKETING,
+                "torcedores_por_pacote": TORCEDORES_POR_PACOTE,
+                "renda_por_pacote": TORCEDORES_POR_PACOTE * RENDA_POR_TORCEDOR,
+                "limite": LIMITE_PACOTES_MARKETING,
+            },
+            "avisos": _avisos_do_investimento(jogo.pesos),
+            "erros": erros or [],
+        },
+        status_code=status_code,
+    )
+
+
+@router.get("/carreira/investimento")
+def tela_investimento(request: Request):
+    """Etapa de investimento entre temporadas (E-024). Só leitura: cota,
+    bilheteria e compras só valem em `POST /campeao/continuar`. Sem jogo →
+    404; temporada ainda sem campeão → 303 para `/carreira`."""
+    jogo = obter_jogo()
+    if jogo is None:
+        raise HTTPException(status_code=404, detail=_SEM_CARREIRA)
+    if jogo.campeao is None:
+        return RedirectResponse(url="/carreira", status_code=303)
+    return renderizar_investimento(request, jogo)
 
 
 @router.post("/carreira/salvar")

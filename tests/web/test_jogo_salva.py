@@ -342,14 +342,14 @@ def test_seguir_fase_nao_final_vai_para_o_dashboard_sem_gravar():
     assert client.get("/carreira").status_code == 200
 
 
-def test_campeao_tem_botao_seguir_que_leva_ao_dashboard_da_nova_temporada():
+def test_campeao_leva_ao_investimento_e_dele_ao_dashboard_da_nova_temporada():
     jogo = _novo_jogo("Campeonato Teste", 901)
     _jogar_temporada_ate_o_campeao()
 
     tela = client.get("/campeao")
-    assert '<form method="post" action="http://testserver/campeao/continuar">' in tela.text
-    assert ">Seguir</button>" in tela.text
+    assert '<a class="botao" href="http://testserver/carreira/investimento">Seguir</a>' in tela.text
     assert "Seguir para a próxima temporada" not in tela.text
+    assert client.get("/carreira/investimento").status_code == 200
 
     resposta = client.post("/campeao/continuar", follow_redirects=False)
 
