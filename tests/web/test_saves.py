@@ -236,9 +236,8 @@ def test_carregar_save_no_meio_da_temporada_nao_grava_nada():
     assert persistencia.listar_saves() == ["1_01_01_2026"]
 
 
-def test_carregar_save_com_classificados_none_grava_o_sorteio_no_mesmo_arquivo():
-    historico = [{"temporada": 2026, "campeao": 901, "fases": []}]
-    _criar_save("1_01_01_2026", temporada=2027, classificados=None, historico=historico)
+def test_carregar_save_com_classificados_none_sem_historico_grava_o_sorteio_no_mesmo_arquivo():
+    _criar_save("1_01_01_2026", classificados=None)
     arquivos_antes = sorted(os.listdir(persistencia.DIR_SAVES))
 
     resposta = client.post("/saves/1_01_01_2026/carregar", follow_redirects=False)
@@ -248,8 +247,8 @@ def test_carregar_save_com_classificados_none_grava_o_sorteio_no_mesmo_arquivo()
     salvo = persistencia.carregar_jogo_salvo("1_01_01_2026")
     assert salvo["classificados"] is not None
     assert [time.id for time in salvo["classificados"]] == [time.id for time in jogo.classificados]
-    assert salvo["temporada"] == 2027
-    assert salvo["historico"] == historico
+    assert salvo["temporada"] == 2026
+    assert salvo["historico"] == []
     assert salvo["time_escolhido"].id == 901
     assert sorted(os.listdir(persistencia.DIR_SAVES)) == arquivos_antes
     assert persistencia.listar_saves() == ["1_01_01_2026"]
@@ -503,3 +502,104 @@ def test_t9_carregar_save_sem_pesos_usa_o_padrao():
     client.post("/saves/1_01_01_2026/carregar", follow_redirects=False)
 
     assert estado.obter_jogo().pesos == Pesos()
+
+
+# --- E-024-T6: elenco no save e temporada encerrada ao carregar -----------------
+
+FASE_FINAL_2026 = {"nome_fase": "Final - Campeonato Teste", "confrontos": [[901, 902, 902, 3, 4]]}
+HISTORICO_2026 = [{"temporada": 2026, "campeao": 902, "fases": [FASE_FINAL_2026]}]
+
+
+def _criar_save_entre_temporadas(nome="1_01_01_2026", historico=HISTORICO_2026, elenco=None):
+    persistencia.salvar_jogo(
+        nome, "Campeonato Teste", Equipe("Time A", id=901, financas=3_000_000), 2027, None, historico,
+        pesos=PESOS_DA_CARREIRA, elenco=elenco,
+    )
+
+
+def test_t6_carregar_entre_temporadas_volta_para_a_temporada_encerrada_sem_gravar():
+    _criar_save_entre_temporadas(elenco=[Equipe("Time B", id=902, financas=7_000_000, titulos=1)])
+    antes = _bytes_do_save("1_01_01_2026")
+
+    resposta = client.post("/saves/1_01_01_2026/carregar", follow_redirects=False)
+
+    assert resposta.headers["location"] == "/carreira"
+    jogo = estado.obter_jogo()
+    assert jogo.temporada == 2026
+    assert jogo.fases_da_temporada == [FASE_FINAL_2026]
+    assert jogo.fase_atual is None
+    assert jogo.ultimo_retrato == (2027, None, [], None)
+    assert (jogo.campeao.id, jogo.campeao.financas, jogo.campeao.titulos) == (902, 7_000_000, 1)
+    assert _esta_na_lista(jogo.campeao, jogo.times_do_campeonato)
+    assert "Temporada 2026 encerrada." in client.get("/carreira").text
+    assert client.get("/campeao").status_code == 200
+    assert client.get("/fase", follow_redirects=False).headers["location"] == "/campeao"
+    assert _bytes_do_save("1_01_01_2026") == antes
+
+
+def test_t6_trocar_os_pesos_na_temporada_encerrada_regrava_entre_temporadas():
+    _criar_save_entre_temporadas(elenco=[Equipe("Time B", id=902, financas=7_000_000, titulos=1)])
+    client.post("/saves/1_01_01_2026/carregar", follow_redirects=False)
+    novos = {"peso_forca": "1", "peso_financas": "2", "peso_torcida": "3", "peso_mando": "4"}
+
+    assert client.post("/carreira/configuracoes", data=novos, follow_redirects=False).status_code == 303
+
+    dados = persistencia.carregar_jogo_salvo("1_01_01_2026")
+    assert (dados["temporada"], dados["classificados"], dados["fases_da_temporada"]) == (2027, None, [])
+    assert dados["historico"] == HISTORICO_2026
+    assert dados["pesos"] == Pesos(forca=1, financas=2, torcida=3, mando=4)
+    assert {time.id: time.financas for time in dados["elenco"]} == {901: 3_000_000, 902: 7_000_000}
+
+
+def test_t6_continuar_depois_de_carregar_comeca_a_temporada_do_save():
+    _criar_save_entre_temporadas()
+    client.post("/saves/1_01_01_2026/carregar", follow_redirects=False)
+
+    assert client.post("/campeao/continuar", follow_redirects=False).status_code == 303
+
+    dados = persistencia.carregar_jogo_salvo("1_01_01_2026")
+    assert dados["temporada"] == 2027
+    assert sorted(time.id for time in dados["classificados"]) == [901, 902]
+    assert dados["historico"] == HISTORICO_2026
+
+
+def test_t6_campeao_fora_do_elenco_sorteia_e_grava():
+    historico = [{"temporada": 2026, "campeao": 999, "fases": []}]
+    _criar_save_entre_temporadas(historico=historico)
+
+    client.post("/saves/1_01_01_2026/carregar", follow_redirects=False)
+
+    jogo = estado.obter_jogo()
+    assert jogo.campeao is None
+    assert jogo.temporada == 2027
+    salvo = persistencia.carregar_jogo_salvo("1_01_01_2026")
+    assert [time.id for time in salvo["classificados"]] == [time.id for time in jogo.classificados]
+
+
+def test_t6_carregar_no_meio_usa_os_mesmos_objetos_do_elenco_com_a_evolucao():
+    time_a = Equipe("Time A", id=901, financas=2_000_000)
+    eliminado = Equipe("Time B", id=902, financas=5_000_000, forca=77)
+    persistencia.salvar_jogo(
+        "1_01_01_2026", "Campeonato Teste", time_a, 2026, [time_a], elenco=[time_a, eliminado]
+    )
+
+    client.post("/saves/1_01_01_2026/carregar", follow_redirects=False)
+
+    jogo = estado.obter_jogo()
+    assert [time.id for time in jogo.times_do_campeonato] == [901, 902]
+    assert (jogo.times_do_campeonato[1].financas, jogo.times_do_campeonato[1].forca) == (5_000_000, 77)
+    assert jogo.classificados[0] is jogo.times_do_campeonato[0] is jogo.time_escolhido
+
+
+def test_t6_save_antigo_sem_o_rival_completa_pela_base_e_passa_a_salva_lo():
+    time_a = Equipe("Time A", id=901)
+    persistencia.salvar_jogo("1_01_01_2026", "Campeonato Teste", time_a, 2026, [time_a])
+    assert len(persistencia.carregar_jogo_salvo("1_01_01_2026")["elenco"]) == 1
+
+    client.post("/saves/1_01_01_2026/carregar", follow_redirects=False)
+    rival = estado.obter_jogo().times_do_campeonato[1]
+    assert (rival.id, rival.financas) == (902, 1_000_000)
+    client.post("/carreira/configuracoes", data={"peso_forca": "1"}, follow_redirects=False)
+
+    elenco = persistencia.carregar_jogo_salvo("1_01_01_2026")["elenco"]
+    assert {time.id: time.financas for time in elenco}[902] == 1_000_000

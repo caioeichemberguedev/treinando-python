@@ -330,7 +330,8 @@ def test_get_carreira_com_pendente_nao_tenta_gravar(travado):
 
 # --- casos de borda (game-tester) ----------------------------------------------
 
-def test_carregar_save_entre_temporadas_com_save_travado(monkeypatch):
+def test_carregar_entre_temporadas_e_continuar_com_save_travado(monkeypatch):
+    """Carregar não grava (E-024); quem fica pendente é o sorteio do "Seguir"."""
     jogo = _novo_jogo("Campeonato Teste", 901)
     _jogar_temporada_ate_o_campeao()  # grava (2027, None) com o save real
     nome_save = jogo.nome_save
@@ -344,6 +345,9 @@ def test_carregar_save_entre_temporadas_com_save_travado(monkeypatch):
     assert resposta.status_code == 303
     assert resposta.headers["location"] == "/carreira"
     carregado = estado.obter_jogo()
+    assert falso.tentativas == 0
+    assert carregado.save_pendente is None
+    assert client.post("/campeao/continuar", follow_redirects=False).status_code == 303
     assert falso.tentativas == 1
     temporada, pendentes, fases, _fase_parcial = carregado.save_pendente
     assert temporada == 2027

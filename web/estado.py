@@ -17,6 +17,10 @@ Desde o E-023, o jogo também guarda os pesos do motor de partida da
 carreira (`EstadoJogo.pesos`), que vão para o save em toda gravação, e a
 fase pode ser gravada no meio (jogo de ida do jogador salvo): o retrato
 ganha a `fase_parcial` (formato de `campeonato.montar_fase_parcial`).
+
+Desde o E-024, toda gravação leva o elenco inteiro da carreira
+(`EstadoJogo.times_do_campeonato`), com a evolução de cada time, inclusive
+dos eliminados.
 """
 
 from dataclasses import dataclass, field
@@ -63,17 +67,14 @@ class EstadoJogo:
     gols_a, gols_b]`). Nome/escudo são resolvidos só na exibição. Vazio num
     jogo novo; copiado do save quando uma carreira existente é carregada.
 
-    `times_do_campeonato` guarda o roster completo do campeonato capturado no
-    início da carreira — os MESMOS objetos `Equipe` (por identidade) usados em
-    `classificados`, não cópias novas. É reaproveitado em `POST
-    /campeao/continuar` pra sortear a próxima temporada sem perder a
-    progressão (finanças/fãs/títulos) acumulada durante a carreira: recarregar
-    o elenco do zero via `persistencia.carregar_equipes()` criaria objetos
-    `Equipe` novos, com os valores base do arquivo, jogando fora tudo que foi
-    ganho jogando. Vazio quando não informado (ex.: carreiras carregadas de um
-    save cujo `classificados` já veio como objetos `Equipe` reconstruídos à
-    parte — mesmo split de identidade que já existe hoje entre
-    `dados["classificados"]` e `equipes[campeonato]` em `menu.carregar_jogo`).
+    `times_do_campeonato` guarda o elenco completo do campeonato nesta
+    carreira — os MESMOS objetos `Equipe` (por identidade) de
+    `time_escolhido` e `classificados`, tanto num jogo novo quanto num
+    carregado, então a evolução (finanças/fãs/títulos) ganha jogando aparece
+    nele. Vai para o save em toda gravação (E-024) e é usado em `POST
+    /campeao/continuar` para sortear a próxima temporada. Vazio só em estado
+    montado à mão (testes): aí o save guarda apenas o escolhido e os
+    classificados.
 
     `nome_save` é o nome do arquivo da carreira em `saves/` (sem extensão):
     gerado por `persistencia.gerar_nome_save()` num jogo novo, ou o do save
@@ -98,9 +99,11 @@ class EstadoJogo:
     fases_da_temporada, fase_parcial)` da última gravação que DEU CERTO — os mesmos
     valores passados a `persistencia.salvar_jogo`, com cópias das listas e
     das `Equipe`s (valores congelados na hora da gravação, B-025). O
-    `time_escolhido` não entra no retrato: ao regravar, vale o do
-    classificado; fora dos classificados, vale o da memória, que não joga
-    até a próxima gravação.
+    `time_escolhido` e o elenco (`times_do_campeonato`) não entram no
+    retrato: ao regravar, vale o do classificado; quem está fora dos
+    classificados sai com o valor da memória, que ainda é o do retrato,
+    porque só os classificados jogam até a próxima gravação. Quem mudar um
+    time fora deles precisa gravar em seguida, na mesma operação.
     Serve para regravar o mesmo retrato com outros pesos (tela de
     configurações da carreira) sem montar um retrato inconsistente no meio
     da fase. `None` enquanto nada foi gravado.
@@ -188,7 +191,9 @@ def salvar_jogo_em_andamento(
     temporada, ou os classificados que avançam —, enquanto o `jogo` ainda
     guarda os da tela atual, igual ao terminal. `classificados=None` =
     temporada nova, ainda não sorteada. Campeonato, time escolhido e
-    histórico vêm do `jogo`, assim como os pesos (`jogo.pesos`, E-023).
+    histórico vêm do `jogo`, assim como os pesos (`jogo.pesos`, E-023) e o
+    elenco (`jogo.times_do_campeonato`, E-024; vazio = não informado). O save
+    é regravado inteiro: sem o elenco, os eliminados perderiam a evolução.
 
     Fases da temporada em andamento (E-014): com `classificados=None`
     (temporada nova / campeão coroado) grava `[]`; nos demais casos grava
@@ -235,6 +240,7 @@ def salvar_jogo_em_andamento(
             fases,
             pesos=jogo.pesos,
             fase_parcial=fase_parcial,
+            elenco=jogo.times_do_campeonato or None,
         )
     except persistencia.SaveTravado:
         jogo.save_pendente = (temporada, _copia(classificados), fases, fase_parcial)

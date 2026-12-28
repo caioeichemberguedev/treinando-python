@@ -483,3 +483,70 @@ def test_regravar_retrato_sem_o_time_escolhido_usa_o_valor_da_memoria(dir_saves,
 
     escolhido = persistencia.carregar_jogo_salvo(NOME_SAVE)["time_escolhido"]
     assert (escolhido.financas, escolhido.fas) == (time_a.financas, time_a.fas)
+
+
+# --- E-024-T6: elenco inteiro em toda gravação ----------------------------------
+
+
+def _jogo_com_eliminado():
+    """Três times no elenco; o C já foi eliminado e tem valores evoluídos."""
+    time_a, time_b, time_c = _times_com_id()
+    time_c.registrar_vitoria()
+    time_c.registrar_eliminacao()
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, [time_a, time_b],
+                        times_do_campeonato=[time_a, time_b, time_c], nome_save=NOME_SAVE)
+    return jogo, time_a, time_b, time_c
+
+
+def _elenco_salvo():
+    elenco = persistencia.carregar_jogo_salvo(NOME_SAVE)["elenco"]
+    return {time.id: (time.financas, time.fas, time.titulos, time.forca) for time in elenco}
+
+
+def _valores(times):
+    return {time.id: (time.financas, time.fas, time.titulos, time.forca) for time in times}
+
+
+@pytest.mark.parametrize("entre_temporadas", [False, True], ids=["no_meio", "entre_temporadas"])
+def test_salvar_grava_o_elenco_inteiro_com_os_eliminados(dir_saves, entre_temporadas):
+    jogo, time_a, time_b, time_c = _jogo_com_eliminado()
+
+    salvar_jogo_em_andamento(jogo, 2026, None if entre_temporadas else [time_a, time_b])
+
+    assert _elenco_salvo() == _valores([time_a, time_b, time_c])
+
+
+def test_salvar_sem_times_do_campeonato_grava_so_escolhido_e_classificados(dir_saves):
+    time_a, time_b, _ = _times_com_id()
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, [time_a, time_b], nome_save=NOME_SAVE)
+
+    salvar_jogo_em_andamento(jogo, 2026, [time_b])
+
+    assert set(_elenco_salvo()) == {901, 902}
+
+
+def test_regravar_retrato_mantem_o_eliminado_e_nao_adianta_o_premio_do_classificado(dir_saves):
+    jogo, time_a, time_b, _ = _jogo_com_eliminado()
+    salvar_jogo_em_andamento(jogo, 2026, [time_a, time_b])
+    antes = _elenco_salvo()
+
+    time_b.registrar_vitoria()  # a fase seguinte foi montada só na memória
+    salvar_jogo_em_andamento(jogo, *jogo.ultimo_retrato)
+
+    assert _elenco_salvo() == antes
+
+
+def test_tentar_de_novo_o_pendente_grava_o_elenco_do_momento_da_falha(dir_saves, monkeypatch):
+    def travado(*args, **kwargs):
+        raise persistencia.SaveTravado(persistencia.MENSAGEM_SAVE_TRAVADO)
+
+    jogo, time_a, time_b, time_c = _jogo_com_eliminado()
+    na_falha = _valores([time_a, time_b, time_c])
+    with monkeypatch.context() as mp:
+        mp.setattr(persistencia, "salvar_jogo", travado)
+        assert salvar_jogo_em_andamento(jogo, 2026, [time_a, time_b]) is False
+
+    time_b.registrar_vitoria()
+    assert salvar_jogo_em_andamento(jogo, *jogo.save_pendente) is True
+
+    assert _elenco_salvo() == na_falha

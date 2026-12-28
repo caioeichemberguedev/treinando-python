@@ -5,7 +5,8 @@ Espelha `escolher_save`/`carregar_jogo`/exclusão do terminal (`menu.py`).
 Carregar uma carreira copia os dados salvos para `web/estado.py` junto com o
 `nome_save`, então a carreira continua sendo gravada no MESMO arquivo de
 `saves/` enquanto se joga pela web (E-018). Carregar em si só grava quando
-precisa sortear uma temporada nova, igual ao terminal.
+precisa sortear a primeira temporada (sem histórico); entre temporadas volta
+para a temporada encerrada, sem gravar (E-024).
 Excluir uma carreira é uma ação destrutiva, então passa por uma tela de
 confirmação antes do POST que efetivamente remove, do mesmo jeito que
 `web/rotas/equipes.py` já faz para restaurar o elenco padrão.
@@ -14,7 +15,8 @@ confirmação antes do POST que efetivamente remove, do mesmo jeito que
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from campeonato import sortear_classificados, unificar_time_escolhido
+from campeonato import completar_elenco, sortear_classificados
+from equipe import Equipe
 from persistencia import carregar_equipes, carregar_jogo_salvo, excluir_jogo_salvo, listar_saves
 from web.estado import iniciar_jogo, registrar_retrato_carregado, salvar_jogo_em_andamento
 from web.rotas.jogo import fase_atual_retomada
@@ -28,6 +30,15 @@ def _dados_do_save_existente(nome_save: str) -> dict:
     if dados is None:
         raise HTTPException(status_code=404, detail="Carreira salva não encontrada.")
     return dados
+
+
+def _campeao_da_ultima_temporada(historico: list[dict], times: list[Equipe]) -> Equipe | None:
+    """O campeão da última temporada do histórico, como o objeto de `times`.
+    `None` sem histórico ou com o campeão fora de `times`."""
+    if not historico:
+        return None
+    id_campeao = historico[-1]["campeao"]
+    return next((time for time in times if time.id == id_campeao), None)
 
 
 @router.get("/saves")
@@ -48,17 +59,20 @@ def carregar_save(nome_save: str):
     O jogo em memória guarda o `nome_save` da URL, então as próximas
     gravações da web vão para o mesmo arquivo em `saves/`.
 
-    Quando `classificados` é `None` (temporada nova ainda não sorteada),
-    sorteia a partir do elenco base do campeonato e grava o sorteio no mesmo
-    arquivo — igual `rodar_temporada` faz no terminal. Com `classificados`
-    já preenchidos (carreira salva no meio da temporada), não grava nada e
-    as fases já jogadas da temporada voltam do save para
-    `jogo.fases_da_temporada` (E-014) — o histórico da temporada fica
-    completo ao terminar. Com `classificados` `None` elas já vêm vazias.
-    Os pesos da partida da carreira (E-023, `dados["pesos"]`) também vão
-    para o jogo em memória e seguem nas próximas gravações. O retrato lido
-    do save vira `jogo.ultimo_retrato` (`registrar_retrato_carregado`, sem
-    gravar), para `/carreira/configuracoes` regravá-lo com outros pesos.
+    No meio da temporada (`classificados` preenchidos): não grava nada, e as
+    fases já jogadas voltam do save para `jogo.fases_da_temporada` (E-014).
+
+    Entre temporadas (`classificados` `None` com histórico, E-024): volta
+    para a temporada encerrada, como estava depois da final — temporada,
+    fases e campeão da última do histórico —, sem sortear nem gravar. A
+    temporada nova só começa em `POST /campeao/continuar`.
+
+    `classificados` `None` sem histórico (ou com o campeão fora do elenco):
+    sorteia a partir do elenco da carreira e grava no mesmo arquivo.
+
+    Os pesos da partida (E-023) também vão para o jogo em memória. O retrato
+    lido do save vira `jogo.ultimo_retrato` (`registrar_retrato_carregado`,
+    sem gravar), para `/carreira/configuracoes` regravá-lo com outros pesos.
 
     Jogo de ida salvo (E-023, `dados["fase_parcial"]`, gravado pela web ou
     pelo terminal): a fase em jogo é remontada em `jogo.fase_atual`
@@ -70,27 +84,27 @@ def carregar_save(nome_save: str):
     parcial inconsistente com os classificados (id que não está lá) = save
     inválido: 404, sem trocar o jogo em memória.
 
-    O roster completo do campeonato (`times`) é sempre recarregado aqui e
-    guardado em `times_do_campeonato`, independente de `classificados` já vir
-    preenchido ou não. O time do jogador é um objeto só em todo lugar
-    (B-020): `carregar_jogo_salvo` já devolve o `time_escolhido` como o
-    mesmo objeto do classificado, e aqui o roster é unificado com ele
-    (`unificar_time_escolhido`) antes de sortear/guardar — então o sorteio
-    de agora e o de `/campeao/continuar` usam o `time_escolhido` com os
-    títulos da carreira. Os DEMAIS times do save continuam objetos
-    reconstruídos à parte (via `Equipe.from_dict`), sem identidade com o
-    roster recém-carregado — o mesmo split que existe no terminal em
-    `menu.carregar_jogo`; só para carreiras iniciadas direto na web
-    (`/novo-jogo/time`) a progressão dos adversários persiste entre
-    temporadas dentro da mesma sessão.
+    `times_do_campeonato` é o elenco da carreira: os times do save, com a
+    evolução de cada um, completados pelo elenco base quando faltam (save
+    antigo, `completar_elenco`). O escolhido, os classificados e o campeão
+    são os mesmos objetos dele, então a evolução dos rivais também continua.
     """
     dados = _dados_do_save_existente(nome_save)
 
     campeonato = dados["campeonato"]
-    times = unificar_time_escolhido(dados["time_escolhido"], carregar_equipes().get(campeonato, []))
+    # `carregar_equipes()` relê o arquivo: a base usada aqui é só da carreira.
+    times = completar_elenco(dados["elenco"], carregar_equipes().get(campeonato, []))
+    historico = dados["historico"]
+    temporada = dados["temporada"]
+    fases_da_temporada = dados["fases_da_temporada"]
     classificados = dados["classificados"]
-    sorteou = classificados is None
-    if sorteou:
+    campeao = _campeao_da_ultima_temporada(historico, times) if classificados is None else None
+    sorteou = classificados is None and campeao is None
+    if campeao is not None:
+        temporada = historico[-1]["temporada"]
+        fases_da_temporada = historico[-1]["fases"]
+        classificados = [campeao]
+    elif sorteou:
         if len(times) < 2:
             raise HTTPException(
                 status_code=400,
@@ -100,9 +114,9 @@ def carregar_save(nome_save: str):
 
     # Monta a fase retomada ANTES de mexer no jogo em memória: fase parcial
     # inconsistente = save inválido (404), sem deixar nada meio carregado.
-    fase_parcial = dados.get("fase_parcial")
+    fase_parcial = dados["fase_parcial"]
     fase_atual = None
-    if fase_parcial is not None and not sorteou:
+    if fase_parcial is not None and dados["classificados"] is not None:
         try:
             fase_atual = fase_atual_retomada(classificados, fase_parcial)
         except ValueError:
@@ -111,20 +125,22 @@ def carregar_save(nome_save: str):
     jogo = iniciar_jogo(
         campeonato,
         dados["time_escolhido"],
-        dados["temporada"],
+        temporada,
         classificados,
-        historico=dados.get("historico", []),
+        historico=historico,
         times_do_campeonato=times,
         nome_save=nome_save,
-        fases_da_temporada=dados.get("fases_da_temporada", []),
-        pesos=dados.get("pesos"),
+        fases_da_temporada=fases_da_temporada,
+        pesos=dados["pesos"],
     )
-    # O retrato lido do save (antes do sorteio) vira o `ultimo_retrato`: é o
-    # que está no disco, para `/carreira/configuracoes` poder regravá-lo.
+    # O retrato lido do save (antes do sorteio, e já da temporada seguinte se
+    # a última acabou) vira o `ultimo_retrato`: é o que está no disco, para
+    # `/carreira/configuracoes` poder regravá-lo.
     registrar_retrato_carregado(
-        jogo, dados["temporada"], dados["classificados"], dados.get("fases_da_temporada"), fase_parcial
+        jogo, dados["temporada"], dados["classificados"], dados["fases_da_temporada"], fase_parcial
     )
     jogo.fase_atual = fase_atual
+    jogo.campeao = campeao
     if sorteou:
         salvar_jogo_em_andamento(jogo, jogo.temporada, jogo.classificados)
 

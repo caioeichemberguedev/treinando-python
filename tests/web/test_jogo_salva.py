@@ -503,7 +503,7 @@ def test_continuar_depois_de_fechar_o_jogo_segue_no_mesmo_arquivo():
     assert dados["classificados"] is None
 
 
-def test_fechar_o_jogo_depois_da_final_e_carregar_sorteia_a_proxima_temporada():
+def test_fechar_o_jogo_depois_da_final_e_carregar_volta_para_a_temporada_encerrada():
     jogo = _novo_jogo("Campeonato Teste", 901)
     _decidir_fase_atual()
     nome_save = jogo.nome_save
@@ -513,11 +513,18 @@ def test_fechar_o_jogo_depois_da_final_e_carregar_sorteia_a_proxima_temporada():
     assert dados["temporada"] == 2027
     assert dados["classificados"] is None
     assert len(dados["historico"]) == 1
+    bytes_antes = _bytes_do_save(jogo)
 
     resposta = client.post(f"/saves/{nome_save}/carregar", follow_redirects=False)
 
     assert resposta.headers["location"] == "/carreira"
     continuado = estado.obter_jogo()
+    assert continuado.temporada == 2026
+    assert continuado.campeao == jogo.campeao
+    assert _bytes_do_save(continuado) == bytes_antes  # carregar não sorteia nem grava (E-024)
+
+    client.post("/campeao/continuar", follow_redirects=False)
+
     assert continuado.temporada == 2027
     assert sorted(_ids(continuado.classificados)) == [901, 902]
     assert _ids(persistencia.carregar_jogo_salvo(nome_save)["classificados"]) == _ids(continuado.classificados)
@@ -569,3 +576,29 @@ def test_fechar_e_continuar_a_cada_fase_ate_o_campeao_guarda_todas_as_fases():
     assert [len(f["confrontos"]) for f in dados["historico"][0]["fases"]] == [2, 1]
     assert dados["historico"] == jogo.historico
     assert persistencia.listar_saves() == [nome_save]
+
+
+# --- E-024-T6: toda gravação leva o elenco inteiro -------------------------------
+
+
+def test_todas_as_gravacoes_da_temporada_levam_o_elenco_inteiro(monkeypatch):
+    """Novo jogo, fim da ida, volta empatada, fases, final, temporada nova e
+    troca de pesos."""
+    salvar_real = persistencia.salvar_jogo
+    elencos = []
+
+    def espiao(*args, **kwargs):
+        elencos.append(_ids(kwargs["elenco"]))
+        return salvar_real(*args, **kwargs)
+
+    monkeypatch.setattr(persistencia, "salvar_jogo", espiao)
+    jogo = _novo_jogo("Copa Teste", 905)
+    _empatar_confronto_do_jogador()
+    _jogar_temporada_ate_o_campeao()
+    client.post("/carreira/configuracoes", data={"peso_forca": "9"}, follow_redirects=False)
+    client.post("/campeao/continuar", follow_redirects=False)
+
+    assert len(elencos) >= 7
+    assert all(ids == [905, 906, 907, 908] for ids in elencos)
+    salvos = {time.id: time.to_dict() for time in _save(jogo)["elenco"]}
+    assert salvos == {time.id: time.to_dict() for time in jogo.times_do_campeonato}
