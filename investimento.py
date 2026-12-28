@@ -27,9 +27,13 @@ TORCEDORES_POR_PACOTE = 30_000
 LIMITE_PACOTES_MARKETING = 10
 """Máximo de pacotes de marketing por time em cada virada."""
 
-RIVAL_GASTO_MINIMO = 0.15
-RIVAL_GASTO_MAXIMO = 0.45
-"""Faixa sorteada da parte do dinheiro disponível que um rival gasta."""
+RIVAL_GASTO_MINIMO = 0.05
+RIVAL_GASTO_MAXIMO = 0.55
+"""Faixa sorteada da parte do dinheiro disponível que um rival gasta.
+
+A média (30%) dita o ritmo dos rivais; a largura faz eles evoluírem
+diferente uns dos outros (com 15% a 45% ficavam parecidos demais).
+"""
 
 RIVAL_FATIA_FORCA_MINIMA = 0.5
 RIVAL_FATIA_FORCA_MAXIMA = 0.9

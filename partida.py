@@ -17,7 +17,15 @@ from dataclasses import dataclass, field, fields
 MEDIA_GOLS_POR_TIME = 1.3
 """Gols esperados de cada time numa partida sem vantagem para ninguém."""
 
-COEF_FORCA = 1.2
+COEF_FORCA = 3.6
+"""Peso da diferença de força, calibrado para investir compensar (E-024).
+
+Com o valor antigo (1,2), gastar em força mal mudava os títulos, porque o
+dinheiro guardado também ajuda (`COEF_FINANCAS`). Com 3,6, quem investe
+todo ano ganha perto da chance justa (1 em 16) e quem nunca investe quase
+não ganha. As metas estão em `tests/test_equilibrio_investimento.py`.
+"""
+
 COEF_FINANCAS = 0.5
 COEF_TORCIDA = 0.3
 COEF_MANDO = 0.3
