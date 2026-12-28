@@ -1,10 +1,13 @@
 """Testes da folha de estilo (E-022-T1): tokens e base do visual."""
 import re
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
+from equipe import Equipe
 from web.main import app
+from web.templates_config import templates
 
 client = TestClient(app)
 
@@ -452,3 +455,73 @@ def test_t6b_botao_hover_usa_azul_claro(css):
     hover = _bloco(css, ".botao:hover")
 
     assert "var(--cor-acido-claro)" in hover
+
+
+# --- E-024-T8: tela de investimento e resumo no dashboard ---------------------
+
+def test_t8_secao_de_investimento_so_usa_cores_dos_tokens(css):
+    inicio = css.index("/* Investimento (E-024)")
+    secao = css[inicio:css.index("/* Dentro do card a moldura já existe:", inicio)]
+
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", secao)
+
+
+def test_t8_grades_do_investimento_cabem_no_celular(css):
+    for seletor in (".card-saldo .metricas", ".card-resumo-investimento .metricas"):
+        assert re.search(r"minmax\(min\([\d.]+rem, 100%\), 1fr\)", _bloco(css, seletor)), seletor
+
+
+def test_t8_total_disponivel_ocupa_a_linha_em_destaque(css):
+    total = _bloco(css, ".card-saldo .metrica-total")
+
+    assert "grid-column: 1 / -1" in total
+    assert "border-color: var(--cor-acido)" in total
+
+
+@pytest.mark.parametrize("seletor, sinal", [(".metrica-parcela dt::before", "+"), (".metrica-total dt::before", "=")])
+def test_t8_sinal_da_conta_tem_texto_alternativo_vazio(css, seletor, sinal):
+    assert f'content: "{sinal} " / "";' in _bloco(css, seletor)
+
+
+def test_t8_rivais_nao_quebram_nome_nem_numero_no_meio(css):
+    assert "overflow-wrap: normal" in _bloco(css, ".tabela-rivais-investimento")
+
+
+def _tela_de_investimento(erros):
+    """`investimento.html` com um contexto mínimo, sem depender de uma carreira."""
+    opcao = {"valor": 0, "forca": 50, "custo": 0, "selecionada": True}
+    return templates.env.get_template("investimento.html").render(
+        request=SimpleNamespace(url=SimpleNamespace(path="/carreira/investimento")),
+        url_for=lambda nome, **_: f"/{nome}",
+        campeonato="Copa do Brasil",
+        proxima_temporada=2027,
+        time_escolhido=Equipe("Time Teste", id=1, financas=10, fas=20, forca=50),
+        saldo={"financas": 10, "cota": 20, "bilheteria": 30, "disponivel": 60},
+        reforcos={"opcoes": [opcao], "forca_maxima": 100, "preco_do_proximo": 5},
+        marketing={"opcoes": [opcao], "preco_do_pacote": 1, "torcedores_por_pacote": 1,
+                   "renda_por_pacote": 1, "limite": 10},
+        avisos=["Aviso de teste."],
+        erros=erros,
+    )
+
+
+def test_t8_todo_select_tem_label_e_descricoes_que_existem():
+    for erros in ([], ["Erro de teste."]):
+        html = _tela_de_investimento(erros)
+        selects = re.findall(r'<select id="([^"]+)" name="[^"]+" aria-describedby="([^"]+)"', html)
+
+        assert len(selects) == html.count("<select") == 2
+        for id_campo, descricoes in selects:
+            assert f'<label for="{id_campo}">' in html
+            for id_descricao in descricoes.split():
+                assert html.count(f'id="{id_descricao}"') == 1
+            assert ("erros-investimento" in descricoes.split()) is bool(erros)
+
+
+def test_t8_erros_ficam_dentro_do_formulario_antes_dos_campos():
+    html = _tela_de_investimento(["Erro de teste."])
+
+    formulario = html.index("<form")
+    assert formulario < html.index('<ul class="erros" role="alert">') < html.index("<select")
+    assert "card-erro" in html
+    assert "card-erro" not in _tela_de_investimento([])

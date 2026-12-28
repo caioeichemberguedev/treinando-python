@@ -18,54 +18,65 @@
             <h2>Dinheiro disponível</h2>
             <dl class="metricas">
                 <div class="metrica"><dt>Saldo</dt><dd>R$ {{ "{:,}".format(saldo.financas) }}</dd></div>
-                <div class="metrica"><dt>Cota da temporada</dt><dd>R$ {{ "{:,}".format(saldo.cota) }}</dd></div>
-                <div class="metrica"><dt>Bilheteria</dt><dd>R$ {{ "{:,}".format(saldo.bilheteria) }}</dd></div>
-                <div class="metrica"><dt>Total disponível</dt><dd>R$ {{ "{:,}".format(saldo.disponivel) }}</dd></div>
+                <div class="metrica metrica-parcela"><dt>Cota da temporada</dt><dd>R$ {{ "{:,}".format(saldo.cota) }}</dd></div>
+                <div class="metrica metrica-parcela"><dt>Bilheteria</dt><dd>R$ {{ "{:,}".format(saldo.bilheteria) }}</dd></div>
+                <div class="metrica metrica-total"><dt>Total disponível</dt><dd>R$ {{ "{:,}".format(saldo.disponivel) }}</dd></div>
             </dl>
-            <p>A bilheteria vem da torcida: seus {{ "{:,}".format(time_escolhido.fas) }} torcedores rendem dinheiro todo ano.</p>
+            <p class="saldo-dica">A bilheteria vem da torcida: seus {{ "{:,}".format(time_escolhido.fas) }} torcedores rendem dinheiro todo ano.</p>
         </section>
+    </div>
 
-        <section class="card card-largo card-investimento{% if erros %} card-erro{% endif %}">
-            <h2>Onde investir</h2>
-
-            {% if erros %}
+    <form method="post" action="{{ url_for('continuar_para_proxima_temporada') }}">
+        {% if erros %}
+            <div class="erros-investimento" id="erros-investimento">
                 <ul class="erros" role="alert">
                 {% for erro in erros %}
                     <li>{{ erro }}</li>
                 {% endfor %}
                 </ul>
-            {% endif %}
+            </div>
+        {% endif %}
 
-            {% for aviso in avisos %}
-                <p class="aviso">{{ aviso }}</p>
-            {% endfor %}
+        <div class="avisos-investimento">
+        {% for aviso in avisos %}
+            <p class="aviso">{{ aviso }}</p>
+        {% endfor %}
+        </div>
 
-            <form method="post" action="{{ url_for('continuar_para_proxima_temporada') }}">
+        {% set descricao_dos_erros = "erros-investimento " if erros else "" %}
+        <div class="cards cards-investimento">
+            <section class="card card-investimento{% if erros %} card-erro{% endif %}">
+                <h2>Reforços</h2>
                 <div class="campo">
-                    <label for="campo-pontos-forca">Reforços (força atual: {{ time_escolhido.forca }}/{{ reforcos.forca_maxima }})</label>
-                    <select id="campo-pontos-forca" name="pontos_forca" aria-describedby="ajuda-pontos-forca">
+                    <label for="campo-pontos-forca">Pontos de força (atual: {{ time_escolhido.forca }}/{{ reforcos.forca_maxima }})</label>
+                    <select id="campo-pontos-forca" name="pontos_forca" aria-describedby="{{ descricao_dos_erros }}ajuda-pontos-forca">
                     {% for opcao in reforcos.opcoes %}
                         <option value="{{ opcao.valor }}"{% if opcao.selecionada %} selected{% endif %}>{% if opcao.valor == 0 %}Nenhum reforço{% else %}+{{ opcao.valor }} (força {{ opcao.forca }}) — R$ {{ "{:,}".format(opcao.custo) }}{% endif %}</option>
                     {% endfor %}
                     </select>
                     <p class="ajuda" id="ajuda-pontos-forca">{% if reforcos.preco_do_proximo is none %}A força do time já está no máximo.{% else %}O próximo ponto de força custa R$ {{ "{:,}".format(reforcos.preco_do_proximo) }} e cada ponto é mais caro que o anterior.{% endif %}</p>
                 </div>
+            </section>
+
+            <section class="card card-investimento{% if erros %} card-erro{% endif %}">
+                <h2>Marketing</h2>
                 <div class="campo">
-                    <label for="campo-pacotes-marketing">Marketing (torcida atual: {{ "{:,}".format(time_escolhido.fas) }})</label>
-                    <select id="campo-pacotes-marketing" name="pacotes_marketing" aria-describedby="ajuda-pacotes-marketing">
+                    <label for="campo-pacotes-marketing">Pacotes de marketing (torcida atual: {{ "{:,}".format(time_escolhido.fas) }})</label>
+                    <select id="campo-pacotes-marketing" name="pacotes_marketing" aria-describedby="{{ descricao_dos_erros }}ajuda-pacotes-marketing">
                     {% for opcao in marketing.opcoes %}
-                        <option value="{{ opcao.valor }}"{% if opcao.selecionada %} selected{% endif %}>{% if opcao.valor == 0 %}Nenhum pacote{% else %}{{ opcao.valor }} {% if opcao.valor == 1 %}pacote{% else %}pacotes{% endif %} (+{{ "{:,}".format(opcao.torcedores) }} torcedores) — R$ {{ "{:,}".format(opcao.custo) }}{% endif %}</option>
+                        <option value="{{ opcao.valor }}"{% if opcao.selecionada %} selected{% endif %}>{% if opcao.valor == 0 %}Nenhum pacote{% else %}{{ opcao.valor }} {% if opcao.valor == 1 %}pacote{% else %}pacotes{% endif %} — R$ {{ "{:,}".format(opcao.custo) }}{% endif %}</option>
                     {% endfor %}
                     </select>
                     <p class="ajuda" id="ajuda-pacotes-marketing">Cada pacote custa R$ {{ "{:,}".format(marketing.preco_do_pacote) }}, traz {{ "{:,}".format(marketing.torcedores_por_pacote) }} torcedores e rende mais R$ {{ "{:,}".format(marketing.renda_por_pacote) }} de bilheteria por ano, a partir da próxima virada. Limite de {{ marketing.limite }} pacotes por temporada.</p>
                 </div>
-                <p class="ajuda">A soma dos dois investimentos precisa caber no total disponível.</p>
-                <div class="acoes-centro">
-                    <button type="submit" class="botao">Investir e seguir</button>
-                </div>
-            </form>
-        </section>
-    </div>
+            </section>
+        </div>
+
+        <p class="soma-investimento">A soma dos dois investimentos precisa caber no total disponível: <strong>R$ {{ "{:,}".format(saldo.disponivel) }}</strong>.</p>
+        <div class="acoes-centro">
+            <button type="submit" class="botao">Investir e seguir</button>
+        </div>
+    </form>
 
     <div class="acoes-centro">
         <form method="post" action="{{ url_for('continuar_para_proxima_temporada') }}">

@@ -836,6 +836,139 @@ td {
     font-size: clamp(1.2rem, 4.5vw, 1.6rem);
 }
 
+/* Investimento (E-024): saldo + cota + bilheteria = total disponível, avisos,
+   reforços e marketing lado a lado no desktop; no dashboard, o resumo da
+   virada com antes → depois e os rivais que mais cresceram. */
+.card-saldo .metricas {
+    grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+}
+
+.card-saldo .metrica dd,
+.card-resumo-investimento .metrica dd {
+    font-size: clamp(1.2rem, 4.5vw, 1.4rem);
+}
+
+/* Sinais da conta: decorativos, por isso o texto alternativo é vazio */
+.metrica-parcela dt::before {
+    content: "+ ";
+    content: "+ " / "";
+}
+
+.metrica-total dt::before {
+    content: "= ";
+    content: "= " / "";
+}
+
+.card-saldo .metrica-total {
+    grid-column: 1 / -1;
+    background-color: var(--cor-card-elevado);
+    border-color: var(--cor-acido);
+}
+
+.card-saldo .metrica-total dd {
+    font-size: clamp(1.4rem, 6vw, 1.9rem);
+}
+
+.saldo-dica,
+.soma-investimento {
+    font-size: 0.9rem;
+    line-height: 1.5;
+    color: var(--cor-texto-suave);
+}
+
+.saldo-dica {
+    margin: 0.75rem 0 0;
+}
+
+.soma-investimento {
+    margin: 0;
+    text-align: center;
+}
+
+.soma-investimento strong {
+    color: var(--cor-texto);
+    white-space: nowrap;
+}
+
+.erros-investimento,
+.avisos-investimento {
+    max-width: 52rem;
+    margin: 0 auto var(--espacamento);
+}
+
+.avisos-investimento {
+    display: grid;
+    gap: 0.5rem;
+}
+
+.avisos-investimento .aviso {
+    margin: 0;
+}
+
+.cards-investimento {
+    margin-bottom: var(--espacamento);
+}
+
+.card-investimento .campo {
+    margin-bottom: 0;
+}
+
+/* 320 px: menos recuo para a opção escolhida caber inteira, com o preço */
+@media (max-width: 22rem) {
+    .card-investimento {
+        padding-left: 0.5rem;
+        padding-right: 0.5rem;
+    }
+
+    .card-investimento .campo select {
+        padding-left: 0.5rem;
+        padding-right: 0.5rem;
+    }
+}
+
+/* "1,000,000 → 1,060,000" cabe na linha ou quebra na seta */
+.card-resumo-investimento .metricas {
+    grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+}
+
+.card-resumo-investimento h3 {
+    margin: calc(var(--espacamento) * 1.25) 0 0.5rem;
+    font-size: 1rem;
+    line-height: 1.3;
+}
+
+.tabela-rivais-investimento td {
+    vertical-align: middle;
+}
+
+.tabela-rivais-investimento td:nth-child(n+2) {
+    font-family: var(--fonte-numeros);
+    font-weight: 700;
+    color: var(--cor-acido);
+}
+
+.tabela-rivais-investimento td:nth-child(2) {
+    white-space: nowrap;
+}
+
+/* Celular: tabela mais compacta; nome de time e número nunca quebram no meio
+   (se faltar espaço, a tabela rola dentro do card) */
+.tabela-rivais-investimento {
+    overflow-wrap: normal;
+}
+
+@media (max-width: 30rem) {
+    .tabela-rivais-investimento {
+        font-size: 0.85rem;
+    }
+
+    .tabela-rivais-investimento th,
+    .tabela-rivais-investimento td {
+        padding-left: 0.25rem;
+        padding-right: 0.25rem;
+    }
+}
+
 /* Dentro do card a moldura já existe: sem borda/fundo próprios (evita borda dupla) */
 .card .tabela-rolavel {
     margin: 0;
