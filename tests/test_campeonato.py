@@ -7,6 +7,7 @@ import campeonato
 from campeonato import (
     adversario_na_proxima_fase,
     agregado_do_confronto,
+    completar_elenco,
     confronto_ida_e_volta,
     decidir_mando,
     eh_fase_final,
@@ -394,6 +395,53 @@ def test_unificar_time_escolhido_sem_o_time_devolve_copia_igual():
     assert unificada is not times
     assert all(novo is antigo for novo, antigo in zip(unificada, times))
     assert len(unificada) == 2
+
+
+# --- Elenco da carreira (E-024-T3) ---
+
+
+def test_completar_elenco_usa_salvos_na_ordem_da_base_e_base_para_ausentes():
+    time_a, time_b, time_c = _times("A", "B", "C")
+    salvo_c = Equipe("C", id=3, forca=80)
+    salvo_a = Equipe("A", id=1, forca=70)
+
+    elenco = completar_elenco([salvo_c, salvo_a], [time_a, time_b, time_c])
+
+    assert len(elenco) == 3
+    assert elenco[0] is salvo_a
+    assert elenco[1] is time_b
+    assert elenco[2] is salvo_c
+
+
+def test_completar_elenco_nao_altera_as_listas_recebidas():
+    time_a, time_b = _times("A", "B")
+    salvo_b = Equipe("B", id=2, forca=80)
+    salvos, base = [salvo_b], [time_a, time_b]
+
+    elenco = completar_elenco(salvos, base)
+
+    assert elenco is not base
+    assert len(salvos) == 1 and salvos[0] is salvo_b
+    assert len(base) == 2 and base[0] is time_a and base[1] is time_b
+    assert time_b.forca == Equipe.FORCA_INICIAL
+
+
+def test_completar_elenco_sem_salvos_devolve_copia_da_base():
+    base = _times("A", "B")
+
+    elenco = completar_elenco([], base)
+
+    assert elenco is not base
+    assert all(novo is antigo for novo, antigo in zip(elenco, base, strict=True))
+
+
+def test_completar_elenco_ignora_salvo_fora_da_base_e_times_sem_id():
+    sem_id_base, sem_id_salvo = Equipe("X"), Equipe("Y")
+
+    elenco = completar_elenco([Equipe("Z", id=99), sem_id_salvo], [sem_id_base])
+
+    assert len(elenco) == 1
+    assert elenco[0] is sem_id_base
 
 
 # --- Progresso "fase N de M" (E-022-T2) ---

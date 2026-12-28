@@ -74,6 +74,19 @@ def unificar_time_escolhido(time_escolhido, times):
     return [time_escolhido if time == time_escolhido else time for time in times]
 
 
+def completar_elenco(salvos, base):
+    """Devolve uma lista NOVA na ordem de `base`, trocando cada time pelo de
+    mesmo id em `salvos` (o próprio objeto, com a evolução da carreira).
+
+    Time ausente de `salvos` (save antigo, que não guardava os eliminados)
+    entra com o objeto de `base`: para a carreira não alterar o elenco base,
+    passe uma `base` só dela (recém-lida ou copiada). Time de `salvos` que
+    não está em `base` fica de fora. Não altera as listas nem os times.
+    """
+    salvo_por_id = {time.id: time for time in salvos if time.id is not None}
+    return [salvo_por_id.get(time.id, time) for time in base]
+
+
 def _registrar_resultado(confronto):
     """Soma vitória/eliminação (finanças e fãs) de um confronto decidido."""
     time_a, time_b, vencedor = confronto[:3]

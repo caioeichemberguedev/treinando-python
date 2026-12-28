@@ -1,7 +1,10 @@
 """Repositório da carreira: linha da `carreira`, `times` e `classificados`.
 
-A tabela `times` guarda o "retrato" do time escolhido e dos classificados
-da temporada em andamento (uma linha por time, pelo id fixo do catálogo).
+A tabela `times` guarda o "retrato" dos times da carreira (uma linha por
+time, pelo id fixo do catálogo): o elenco inteiro do campeonato, com a
+evolução de cada um, inclusive dos eliminados e entre temporadas (E-024).
+Save antigo, ou gravado sem `elenco`, só tem o time escolhido e os
+classificados da temporada em andamento. O esquema é o mesmo nos dois casos.
 `gravar_carreira` regrava tudo a cada chamada (retrato completo) e
 `ler_carreira` devolve objetos `Equipe`. O catálogo efetivo do adm NÃO é
 aplicado aqui — isso é trabalho de quem chama (`persistencia.py`).
@@ -24,8 +27,9 @@ _INSERIR_TIME = (
     "VALUES (?, ?, ?, ?, ?, ?, ?)"
 )
 
-# Se o escolhido também está no chaveamento, vale o retrato do classificado
-# (é o objeto que ganha finanças/fãs nas partidas).
+# Time que vem em mais de um lugar vira uma linha só, e vale o último
+# gravado: classificado > escolhido > elenco (o classificado é o objeto que
+# ganha finanças/fãs nas partidas).
 _INSERIR_OU_ATUALIZAR_TIME = (
     "INSERT INTO times (id, nome, financas, fas, titulos, forca, cores) "
     "VALUES (?, ?, ?, ?, ?, ?, ?) "
@@ -84,6 +88,7 @@ def gravar_carreira(
     time_escolhido: Equipe,
     classificados: list[Equipe] | None,
     pesos: Pesos | None = None,
+    elenco: list[Equipe] | None = None,
 ) -> None:
     """Regrava a carreira inteira (retrato completo). Não faz commit.
 
@@ -91,11 +96,15 @@ def gravar_carreira(
     `pesos` = pesos do motor de partida da carreira, gravados nas 4 colunas
     `peso_*`. `None` não menciona essas colunas e o banco aplica o
     `DEFAULT` (5 = `Pesos()`); isso também permite gravar num banco ainda
-    sem a migração 003 (testes de migração). Time sem id → ValueError
-    antes de qualquer SQL.
+    sem a migração 003 (testes de migração).
+    `elenco` = todos os times do campeonato, gravados também em `times`;
+    `None` grava só o escolhido e os classificados (e apaga os demais, se
+    o save anterior os tinha). Time em mais de um lugar: vale classificado
+    > escolhido > elenco. Time sem id → ValueError antes de qualquer SQL.
     """
     lista_classificados = list(classificados) if classificados is not None else []
-    _conferir_ids([time_escolhido, *lista_classificados])
+    lista_elenco = list(elenco) if elenco is not None else []
+    _conferir_ids([*lista_elenco, time_escolhido, *lista_classificados])
 
     # Ordem por causa das chaves estrangeiras: quem aponta para `times`
     # (classificados, carreira) sai antes.
@@ -103,7 +112,8 @@ def gravar_carreira(
     conn.execute("DELETE FROM carreira")
     conn.execute("DELETE FROM times")
 
-    conn.execute(_INSERIR_TIME, _time_para_linha(time_escolhido))
+    conn.executemany(_INSERIR_TIME, [_time_para_linha(time) for time in lista_elenco])
+    conn.execute(_INSERIR_OU_ATUALIZAR_TIME, _time_para_linha(time_escolhido))
     conn.executemany(
         _INSERIR_OU_ATUALIZAR_TIME,
         [_time_para_linha(time) for time in lista_classificados],
@@ -126,9 +136,11 @@ def ler_carreira(conn: sqlite3.Connection) -> dict | None:
     """Lê a carreira gravada, ou None se não houver linha em `carreira`.
 
     Devolve {"campeonato", "temporada", "time_escolhido": Equipe,
-    "classificados": list[Equipe] | None, "pesos": Pesos}. O escolhido e
-    cada classificado são objetos `Equipe` separados (iguais por id quando
-    for o mesmo time). Banco ainda sem a migração 003 (sem as colunas
+    "classificados": list[Equipe] | None, "elenco": list[Equipe],
+    "pesos": Pesos}. `elenco` são todas as linhas de `times`, por id. O
+    escolhido, cada classificado e cada time do elenco são objetos `Equipe`
+    separados (iguais por id quando for o mesmo time); quem unifica é
+    `persistencia.carregar_jogo_salvo`. Banco ainda sem a migração 003 (sem as colunas
     `peso_*`) devolve `Pesos()`.
     """
     carreira = conn.execute(
@@ -154,11 +166,16 @@ def ler_carreira(conn: sqlite3.Connection) -> dict | None:
         ).fetchall()
         classificados = [_linha_para_time(linha) for linha in linhas]
 
+    linhas_elenco = conn.execute(
+        "SELECT id, nome, financas, fas, titulos, forca, cores FROM times ORDER BY id"
+    ).fetchall()
+
     return {
         "campeonato": carreira["campeonato"],
         "temporada": carreira["temporada"],
         "time_escolhido": _linha_para_time(linha_escolhido),
         "classificados": classificados,
+        "elenco": [_linha_para_time(linha) for linha in linhas_elenco],
         "pesos": _ler_pesos(conn),
     }
 

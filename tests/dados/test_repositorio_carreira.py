@@ -283,3 +283,66 @@ def test_banco_sem_migracao_003_le_pesos_padrao(tmp_path):
         assert ler_carreira(banco)["pesos"] == Pesos()
     finally:
         banco.close()
+
+
+# --- elenco inteiro da carreira (E-024-T3) ----------------------------------
+
+def _elenco_variado(total=16):
+    """Times com todos os valores diferentes entre si, fora da ordem de id."""
+    return [
+        _time(i, f"Time {i}", financas=i * 1_000, fas=i * 10, titulos=i, forca=50 + i, cores=[f"#0000{i:02X}"])
+        for i in range(total, 0, -1)
+    ]
+
+
+@pytest.mark.parametrize("quantos_vivos", [None, 4])
+def test_elenco_inteiro_faz_ida_e_volta(conn, quantos_vivos):
+    elenco = _elenco_variado()
+    classificados = None if quantos_vivos is None else elenco[:quantos_vivos]
+    gravar_carreira(conn, "Copa do Brasil", 2027, elenco[-1], classificados, elenco=elenco)
+
+    lido = ler_carreira(conn)
+
+    assert [_campos(t) for t in lido["elenco"]] == [_campos(t) for t in reversed(elenco)]
+    assert _campos(lido["time_escolhido"]) == _campos(elenco[-1])
+    if classificados is None:
+        assert lido["classificados"] is None
+    else:
+        assert [_campos(t) for t in lido["classificados"]] == [_campos(t) for t in classificados]
+
+
+def test_regravar_com_elenco_atualiza_sem_duplicar(conn):
+    elenco = _elenco_variado()
+    gravar_carreira(conn, "Copa do Brasil", 2026, elenco[0], elenco, elenco=elenco)
+    elenco[5].forca = 99
+    gravar_carreira(conn, "Copa do Brasil", 2026, elenco[0], elenco[:8], elenco=elenco)
+
+    assert _contar(conn, "times") == 16
+    assert _contar(conn, "classificados") == 8
+    forcas = {t.id: t.forca for t in ler_carreira(conn)["elenco"]}
+    assert forcas == {t.id: t.forca for t in elenco}
+
+
+def test_time_repetido_vale_classificado_depois_escolhido_depois_elenco(conn):
+    elenco = [_time(i, f"Time {i}", financas=1) for i in (1, 2, 3)]
+    escolhido = _time(1, "Time 1", financas=20)
+    gravar_carreira(conn, "Copa do Brasil", 2026, escolhido, [_time(2, "Time 2", financas=300)], elenco=elenco)
+    assert [t.financas for t in ler_carreira(conn)["elenco"]] == [20, 300, 1]
+
+    gravar_carreira(conn, "Copa do Brasil", 2026, escolhido, [_time(1, "Time 1", financas=300)], elenco=elenco)
+    assert [t.financas for t in ler_carreira(conn)["elenco"]] == [300, 1, 1]
+
+
+def test_sem_elenco_grava_so_escolhido_e_classificados(conn):
+    gravar_carreira(conn, "Copa do Brasil", 2026, _time(1, "São Paulo"), [_time(3, "Grêmio"), _time(2, "Santos")])
+
+    assert [t.id for t in ler_carreira(conn)["elenco"]] == [1, 2, 3]
+
+
+def test_elenco_com_time_sem_id_nao_executa_sql(conn):
+    gravar_carreira(conn, "Copa do Brasil", 2026, _time(1, "São Paulo"), None)
+
+    with pytest.raises(ValueError, match="Sem Id"):
+        gravar_carreira(conn, "Copa do Brasil", 2027, _time(1, "São Paulo"), None, elenco=[Equipe("Sem Id")])
+
+    assert ler_carreira(conn)["temporada"] == 2026

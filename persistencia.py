@@ -19,7 +19,6 @@ import sqlite3
 from datetime import date
 
 import catalogo
-from campeonato import unificar_time_escolhido
 from dados.conexao import abrir
 from dados.migrar import migrar, versao_atual, versao_do_banco
 from dados.repositorios.carreira import gravar_carreira, ler_carreira
@@ -185,7 +184,7 @@ def listar_saves():
 
 
 def salvar_jogo(nome_save, campeonato, time_escolhido, temporada, classificados, historico=None,
-                fases_da_temporada=None, pesos=None, fase_parcial=None):
+                fases_da_temporada=None, pesos=None, fase_parcial=None, elenco=None):
     """Grava o retrato completo da carreira em `saves/<nome>.db`, numa
     transação só: se der erro no meio, o save anterior fica intacto.
 
@@ -200,6 +199,11 @@ def salvar_jogo(nome_save, campeonato, time_escolhido, temporada, classificados,
     ou da volta empatada, E-023; formato em
     `dados.repositorios.fase_parcial`); `None` apaga a gravada. Ela nunca
     entra em `fases_da_temporada`.
+    `elenco` = todos os times do campeonato nesta carreira, com a evolução
+    de cada um (E-024); `None` grava só o escolhido e os classificados. O
+    retrato é sempre completo: gravar sem `elenco` por cima de um save que
+    o tinha apaga os demais times. Time em mais de um lugar: vale
+    classificado > escolhido > elenco.
 
     Levanta `ValueError` antes de tocar no arquivo se `classificados` for
     `None` com fases não vazias ou com fase parcial (temporada não sorteada
@@ -225,7 +229,7 @@ def salvar_jogo(nome_save, campeonato, time_escolhido, temporada, classificados,
             migrar(conn)
             with conn:
                 gravar_carreira(conn, campeonato, temporada, time_escolhido, classificados,
-                                pesos if pesos is not None else Pesos())
+                                pesos if pesos is not None else Pesos(), elenco)
                 gravar_historico(conn, historico or [])
                 gravar_fases_em_andamento(conn, fases_da_temporada)
                 gravar_fase_parcial(conn, fase_parcial)
@@ -247,18 +251,18 @@ def _erro_de_trava(erro: sqlite3.OperationalError) -> bool:
 
 def carregar_jogo_salvo(nome_save):
     """Lê uma carreira salva específica e já reconstrói `time_escolhido`/
-    `classificados` como objetos `Equipe`, com nome/cores do catálogo
+    `classificados`/`elenco` como objetos `Equipe`, com nome/cores do catálogo
     efetivo (edições do adm valem também para carreiras em andamento; nada
     é regravado).
 
-    Se o time do jogador está nos `classificados`, o `time_escolhido`
-    devolvido é o MESMO objeto do classificado
-    (`campeonato.unificar_time_escolhido`, B-020): vitórias e títulos da
-    temporada caem na ficha do jogador. Os demais times continuam objetos
-    próprios desta carreira.
+    `elenco` traz todos os times gravados no save, por id (E-024), e cada
+    time é um objeto só: `time_escolhido` e `classificados` são os MESMOS
+    objetos do `elenco`. Assim vitórias e títulos da temporada caem na ficha
+    do jogador (B-020) e na evolução dos rivais. Save antigo só tem o
+    escolhido e os classificados; complete com `campeonato.completar_elenco`.
 
     Devolve {"campeonato", "time_escolhido", "temporada", "classificados",
-    "historico", "fases_da_temporada", "pesos", "fase_parcial"}
+    "elenco", "historico", "fases_da_temporada", "pesos", "fase_parcial"}
     (`fases_da_temporada` = fases já jogadas da temporada em andamento, `[]`
     em save antigo; `pesos` = `partida.Pesos` da carreira, `Pesos()` em save
     de antes do E-023; `fase_parcial` = fase em jogo salva no meio, no
@@ -285,18 +289,21 @@ def carregar_jogo_salvo(nome_save):
     if carreira is None:
         return None
 
-    time_escolhido = _aplicar_catalogo(carreira["time_escolhido"])
+    elenco = [_aplicar_catalogo(equipe) for equipe in carreira["elenco"]]
+    # Cada time vira um objeto só, o do elenco (B-020, E-024). As chaves
+    # estrangeiras garantem que escolhido e classificados estão em `times`.
+    time_por_id = {equipe.id: equipe for equipe in elenco}
+    time_escolhido = time_por_id[carreira["time_escolhido"].id]
     classificados = carreira["classificados"]
     if classificados is not None:
-        classificados = [_aplicar_catalogo(equipe) for equipe in classificados]
-    # B-020: o time do jogador vira um objeto só (escolhido = classificado).
-    classificados = unificar_time_escolhido(time_escolhido, classificados)
+        classificados = [time_por_id[equipe.id] for equipe in classificados]
 
     return {
         "campeonato": carreira["campeonato"],
         "time_escolhido": time_escolhido,
         "temporada": carreira["temporada"],
         "classificados": classificados,
+        "elenco": elenco,
         "historico": historico,
         "fases_da_temporada": fases_da_temporada,
         "pesos": carreira["pesos"],

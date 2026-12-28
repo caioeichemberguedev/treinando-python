@@ -15,12 +15,15 @@ import sqlite3
 
 import pytest
 
+import catalogo
+from campeonato import completar_elenco
 from dados import conexao
 import menu
 import persistencia
 from dados.conexao import abrir
-from dados.migrar import PASTA_MIGRACOES, migrar, versao_do_banco
+from dados.migrar import PASTA_MIGRACOES, migrar, versao_atual, versao_do_banco
 from dados.repositorios.carreira import gravar_carreira
+from equipe import Equipe
 from partida import Pesos
 
 CAMPEONATO = "Copa do Brasil"  # 16 times: oitavas, quartas, semi e final
@@ -594,3 +597,105 @@ def test_save_da_versao_2_carrega_sem_fase_parcial(tmp_path, times):
     dados = persistencia.carregar_jogo_salvo(nome)
 
     assert dados["fase_parcial"] is None
+
+
+# --- 7. Elenco inteiro no save (E-024-T3) -----------------------------------
+
+
+def _evoluir(times):
+    """Dá valores diferentes a cada time, como depois de várias temporadas."""
+    for posicao, time in enumerate(times, start=1):
+        time.financas = posicao * 1_000
+        time.fas = posicao * 10
+        time.titulos = posicao
+        time.forca = 50 + posicao
+
+
+def _dicts(equipes):
+    return [equipe.to_dict() for equipe in equipes]
+
+
+def test_elenco_volta_igual_entre_temporadas(times):
+    _evoluir(times)
+    nome = persistencia.gerar_nome_save()
+
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[2], 2027, None, elenco=times)
+
+    dados = persistencia.carregar_jogo_salvo(nome)
+    assert len(dados["elenco"]) == 16
+    assert _dicts(dados["elenco"]) == _dicts(times)
+    assert dados["classificados"] is None
+    assert dados["time_escolhido"] is dados["elenco"][2]
+
+
+def test_elenco_no_meio_da_temporada_inclui_eliminados_e_usa_os_mesmos_objetos(times):
+    _evoluir(times)
+    nome = persistencia.gerar_nome_save()
+    vivos = [times[7], times[0], times[12], times[3]]
+
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2026, vivos, elenco=times)
+
+    dados = persistencia.carregar_jogo_salvo(nome)
+    assert _dicts(dados["elenco"]) == _dicts(times)
+    assert _ids(dados["classificados"]) == _ids(vivos)
+    por_id = {time.id: time for time in dados["elenco"]}
+    assert dados["time_escolhido"] is por_id[times[0].id]
+    assert all(time is por_id[time.id] for time in dados["classificados"])
+
+
+def test_regravar_carreira_carregada_nao_duplica_o_elenco(times):
+    nome = persistencia.gerar_nome_save()
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2026, times[:4], elenco=times)
+    dados = persistencia.carregar_jogo_salvo(nome)
+    dados["classificados"][1].registrar_vitoria()
+
+    persistencia.salvar_jogo(
+        nome, CAMPEONATO, dados["time_escolhido"], 2026, dados["classificados"], elenco=dados["elenco"]
+    )
+
+    assert _contar_no_save(nome, "times") == 16
+    assert _dicts(persistencia.carregar_jogo_salvo(nome)["elenco"]) == _dicts(dados["elenco"])
+
+
+def test_retrato_do_classificado_vale_mais_que_o_escolhido_e_o_elenco_vivos(times):
+    """O B-025 depende disto: a web regrava classificados congelados junto
+    com objetos vivos, já premiados, do escolhido e do elenco."""
+    congelados = [Equipe.from_dict(time.to_dict()) for time in times[:4]]
+    for time in times:
+        time.registrar_vitoria()
+    nome = persistencia.gerar_nome_save()
+
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2026, congelados, elenco=times)
+
+    dados = persistencia.carregar_jogo_salvo(nome)
+    assert _dicts(dados["classificados"]) == _dicts(congelados)
+    assert _dicts(dados["elenco"]) == _dicts(congelados + times[4:])
+
+
+def test_save_sem_os_rivais_carrega_e_completa_com_a_base(times):
+    """Save sem `elenco` (como os de antes do E-024): só escolhido e vivos."""
+    times[1].forca = 77
+    nome = _salvar_carreira_inicial(times)
+    base = persistencia.carregar_equipes()[CAMPEONATO]
+
+    salvos = persistencia.carregar_jogo_salvo(nome)["elenco"]
+    elenco = completar_elenco(salvos, base)
+
+    assert _ids(salvos) == _ids(times[:4])
+    assert _ids(elenco) == _ids(base)
+    assert elenco[1] is salvos[1] and elenco[1].forca == 77
+    assert all(time is da_base for time, da_base in zip(elenco[4:], base[4:], strict=True))
+
+
+def test_edicao_do_adm_aparece_no_elenco_carregado(times):
+    nome = persistencia.gerar_nome_save()
+    persistencia.salvar_jogo(nome, CAMPEONATO, times[0], 2027, None, elenco=times)
+
+    catalogo.salvar_time_no_catalogo(times[9].id, "Time do Adm", ["#123456"])
+
+    editado = persistencia.carregar_jogo_salvo(nome)["elenco"][9]
+    assert (editado.id, editado.nome, editado.cores) == (times[9].id, "Time do Adm", ["#123456"])
+
+
+def test_elenco_nao_precisou_de_migracao_nova():
+    assert versao_atual() == 3
