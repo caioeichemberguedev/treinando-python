@@ -313,7 +313,8 @@ def test_ultimo_retrato_guarda_copias_das_listas(dir_saves):
 
     _temporada, classificados_retrato, fases_retrato, _fase_parcial = jogo.ultimo_retrato
     assert classificados_retrato == [time_a, time_b]
-    assert classificados_retrato[0] is time_a
+    assert classificados_retrato[0] is not time_a
+    assert classificados_retrato[0].to_dict() == time_a.to_dict()
     assert fases_retrato == FASES_EM_ANDAMENTO
 
 
@@ -412,3 +413,73 @@ def test_registrar_retrato_carregado_guarda_a_fase_parcial():
 
     registrar_retrato_carregado(jogo, 2026, [time_a], None)
     assert jogo.ultimo_retrato == (2026, [time_a], [], None)
+
+
+# --- retrato congelado (B-025) --------------------------------------------------
+
+
+def _jogo_com_dois_times():
+    time_a, time_b, _ = _times_com_id()
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, [time_a, time_b], nome_save=NOME_SAVE)
+    return jogo, time_a, time_b
+
+
+def test_ultimo_retrato_nao_muda_quando_os_times_da_memoria_mudam(dir_saves):
+    jogo, time_a, time_b = _jogo_com_dois_times()
+    salvar_jogo_em_andamento(jogo, 2026, [time_a, time_b])
+    antes = time_b.to_dict()
+
+    time_b.registrar_vitoria()
+
+    assert jogo.ultimo_retrato[1][1].to_dict() == antes
+
+
+def test_save_pendente_nao_muda_quando_os_times_da_memoria_mudam(dir_saves, monkeypatch):
+    def travado(*args, **kwargs):
+        raise persistencia.SaveTravado(persistencia.MENSAGEM_SAVE_TRAVADO)
+
+    monkeypatch.setattr(persistencia, "salvar_jogo", travado)
+    jogo, time_a, time_b = _jogo_com_dois_times()
+    salvar_jogo_em_andamento(jogo, 2026, [time_a, time_b])
+    antes = time_b.to_dict()
+
+    time_b.registrar_vitoria()
+
+    assert jogo.save_pendente[1][1].to_dict() == antes
+
+
+def test_retrato_carregado_nao_muda_quando_os_times_da_memoria_mudam():
+    jogo, time_a, time_b = _jogo_com_dois_times()
+    registrar_retrato_carregado(jogo, 2026, [time_a, time_b], [])
+    antes = time_b.to_dict()
+
+    time_b.registrar_vitoria()
+
+    assert jogo.ultimo_retrato[1][1].to_dict() == antes
+
+
+def test_regravar_retrato_com_o_time_escolhido_classificado_usa_o_valor_do_retrato(dir_saves):
+    jogo, time_a, time_b = _jogo_com_dois_times()
+    salvar_jogo_em_andamento(jogo, 2026, [time_a, time_b])
+    antes = time_a.to_dict()
+
+    time_a.registrar_vitoria()
+    salvar_jogo_em_andamento(jogo, *jogo.ultimo_retrato)
+
+    escolhido = persistencia.carregar_jogo_salvo(NOME_SAVE)["time_escolhido"]
+    assert (escolhido.financas, escolhido.fas) == (antes["financas"], antes["fas"])
+
+
+@pytest.mark.parametrize("entre_temporadas", [False, True], ids=["eliminado", "entre_temporadas"])
+def test_regravar_retrato_sem_o_time_escolhido_usa_o_valor_da_memoria(dir_saves, entre_temporadas):
+    """Fora dos classificados, o time do jogador não joga até a próxima
+    gravação: a memória ainda vale o mesmo que na hora do retrato."""
+    time_a, time_b, time_c = _times_com_id()
+    jogo = iniciar_jogo("Campeonato Teste", time_a, 2026, [time_a, time_b, time_c], nome_save=NOME_SAVE)
+    time_a.registrar_eliminacao()
+    salvar_jogo_em_andamento(jogo, 2026, None if entre_temporadas else [time_b, time_c])
+
+    salvar_jogo_em_andamento(jogo, *jogo.ultimo_retrato)
+
+    escolhido = persistencia.carregar_jogo_salvo(NOME_SAVE)["time_escolhido"]
+    assert (escolhido.financas, escolhido.fas) == (time_a.financas, time_a.fas)

@@ -96,7 +96,11 @@ class EstadoJogo:
 
     `ultimo_retrato` é o retrato `(temporada, classificados,
     fases_da_temporada, fase_parcial)` da última gravação que DEU CERTO — os mesmos
-    valores passados a `persistencia.salvar_jogo`, com cópias das listas.
+    valores passados a `persistencia.salvar_jogo`, com cópias das listas e
+    das `Equipe`s (valores congelados na hora da gravação, B-025). O
+    `time_escolhido` não entra no retrato: ao regravar, vale o do
+    classificado; fora dos classificados, vale o da memória, que não joga
+    até a próxima gravação.
     Serve para regravar o mesmo retrato com outros pesos (tela de
     configurações da carreira) sem montar um retrato inconsistente no meio
     da fase. `None` enquanto nada foi gravado.
@@ -204,8 +208,9 @@ def salvar_jogo_em_andamento(
 
     Se o save estiver travado (`persistencia.SaveTravado`, E-015), não
     levanta: guarda `(temporada, classificados, fases, fase_parcial)` em
-    `jogo.save_pendente` (com cópias das listas, para o retrato não mudar
-    junto com a memória — as fases fechadas em si nunca mudam) e devolve
+    `jogo.save_pendente` (com cópias das listas e das `Equipe`s, para o
+    retrato não mudar junto com a memória, B-025 — as fases fechadas em si
+    nunca mudam) e devolve
     `False` — o jogo segue em memória e a página mostra o aviso.
     Gravou → limpa `jogo.save_pendente`, guarda o retrato gravado em
     `jogo.ultimo_retrato` e devolve `True`.
@@ -261,6 +266,10 @@ def registrar_retrato_carregado(
 
 
 def _copia(classificados: list[Equipe] | None) -> list[Equipe] | None:
-    """Cópia rasa da lista de classificados (as `Equipe` continuam as
-    mesmas), para o retrato guardado não mudar junto com a memória."""
-    return list(classificados) if classificados is not None else None
+    """Lista nova com `Equipe`s novas de mesmos valores: congela o retrato.
+    Copiar só a lista não basta: montar a fase soma finanças/fãs dos bots
+    nas `Equipe`s da memória, e regravar o retrato levaria esse prêmio para
+    o save, pago de novo ao carregar (B-025)."""
+    if classificados is None:
+        return None
+    return [Equipe.from_dict(time.to_dict()) for time in classificados]

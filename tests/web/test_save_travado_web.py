@@ -36,14 +36,14 @@ def equipes_de_teste(tmp_path, monkeypatch):
     """`equipes.json` de teste (2 e 4 times) e nenhum jogo em memória."""
     dados = {
         "Campeonato Teste": [
-            {"id": 901, "nome": "Time A", "financas": 1_000_000, "fas": 1_000, "titulos": 0, "forca": 50},
-            {"id": 902, "nome": "Time B", "financas": 1_000_000, "fas": 1_000, "titulos": 0, "forca": 50},
+            {"id": 901, "nome": "Time A", "financas": 1_000_000, "fas": 100_000, "titulos": 0, "forca": 50},
+            {"id": 902, "nome": "Time B", "financas": 1_000_000, "fas": 100_000, "titulos": 0, "forca": 50},
         ],
         "Copa Teste": [
-            {"id": 905, "nome": "Copa E", "financas": 1_000_000, "fas": 1_000, "titulos": 0, "forca": 50},
-            {"id": 906, "nome": "Copa F", "financas": 1_000_000, "fas": 1_000, "titulos": 0, "forca": 50},
-            {"id": 907, "nome": "Copa G", "financas": 1_000_000, "fas": 1_000, "titulos": 0, "forca": 50},
-            {"id": 908, "nome": "Copa H", "financas": 1_000_000, "fas": 1_000, "titulos": 0, "forca": 50},
+            {"id": 905, "nome": "Copa E", "financas": 1_000_000, "fas": 100_000, "titulos": 0, "forca": 50},
+            {"id": 906, "nome": "Copa F", "financas": 1_000_000, "fas": 100_000, "titulos": 0, "forca": 50},
+            {"id": 907, "nome": "Copa G", "financas": 1_000_000, "fas": 100_000, "titulos": 0, "forca": 50},
+            {"id": 908, "nome": "Copa H", "financas": 1_000_000, "fas": 100_000, "titulos": 0, "forca": 50},
         ],
     }
     arquivo = tmp_path / "equipes.json"
@@ -486,3 +486,23 @@ def test_tentar_de_novo_nao_muta_as_fases_ja_fechadas(travado, monkeypatch):
 
     assert jogo.fases_da_temporada[0] is fase_fechada
     assert json.dumps(fase_fechada) == antes
+
+
+# --- prêmio dos rivais não vai em dobro (B-025) --------------------------------
+
+def _valores(times):
+    """`{id: (financas, fas)}` de cada time."""
+    return {time.id: (time.financas, time.fas) for time in times}
+
+
+def test_tentar_de_novo_com_a_fase_montada_grava_os_valores_de_antes_da_fase(travado, monkeypatch):
+    jogo = _novo_jogo("Copa Teste", 905)
+    antes = _valores(jogo.classificados)
+    client.get("/fase")
+    assert _valores(jogo.classificados) != antes  # bots já premiados na memória
+
+    destravar(monkeypatch)
+    client.post("/carreira/salvar", follow_redirects=False)
+
+    assert jogo.save_pendente is None
+    assert _valores(persistencia.carregar_jogo_salvo(jogo.nome_save)["classificados"]) == antes

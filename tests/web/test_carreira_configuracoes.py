@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 import persistencia
 import web.estado as estado
+from equipe import Equipe
 from partida import Pesos
 from web.main import app
 
@@ -32,7 +33,7 @@ def equipes_de_teste(tmp_path, monkeypatch):
     memória."""
     dados = {
         "Copa Teste": [
-            {"id": id_time, "nome": f"Copa {letra}", "financas": 1_000_000, "fas": 1_000, "titulos": 0, "forca": 50}
+            {"id": id_time, "nome": f"Copa {letra}", "financas": 1_000_000, "fas": 100_000, "titulos": 0, "forca": 50}
             for id_time, letra in zip(IDS_COPA, "EFGH")
         ],
     }
@@ -382,3 +383,100 @@ def test_post_apos_carregar_no_meio_com_save_travado_sem_500(monkeypatch):
     assert pendente is not None
     assert (pendente[0], _ids(pendente[1]), pendente[2]) == retrato_antes
     assert persistencia.MENSAGEM_SAVE_TRAVADO in client.get("/carreira").text
+
+
+# --- prêmio dos rivais não vai em dobro (B-025) --------------------------------
+
+
+def _valores(times):
+    """`{id: (financas, fas)}` de cada time."""
+    return {time.id: (time.financas, time.fas) for time in times}
+
+
+def _valores_do_save(nome_save):
+    return _valores(persistencia.carregar_jogo_salvo(nome_save)["classificados"])
+
+
+def _carregar(nome_save):
+    estado._jogo_atual = None
+    assert client.post(f"/saves/{nome_save}/carregar", follow_redirects=False).status_code == 303
+    return estado.obter_jogo()
+
+
+def _trocar_pesos():
+    resposta = client.post("/carreira/configuracoes", data=VALORES_NOVOS, follow_redirects=False)
+    assert resposta.status_code == 303
+
+
+def _com_um_premio(jogo, valores_antes):
+    """Valores esperados com a fase montada: `valores_antes` mais UM
+    resultado para cada bot do único confronto já decidido."""
+    ((time_a, time_b, vencedor, *_),) = jogo.fase_atual["confrontos"]
+    perdedor = time_b if vencedor == time_a else time_a
+    esperado = dict(valores_antes)
+    financas, fas = esperado[vencedor.id]
+    esperado[vencedor.id] = (financas + Equipe.PREMIO_VITORIA, fas + Equipe.FAS_POR_VITORIA)
+    financas, fas = esperado[perdedor.id]
+    esperado[perdedor.id] = (financas, fas - Equipe.FAS_PERDIDOS_NA_ELIMINACAO)
+    return esperado
+
+
+@pytest.mark.parametrize("carregado", [False, True], ids=["jogo_novo", "save_carregado"])
+def test_trocar_pesos_com_a_fase_montada_nao_grava_o_premio_dos_bots(carregado):
+    jogo = _novo_jogo()
+    if carregado:
+        jogo = _carregar(jogo.nome_save)
+    antes = _valores(jogo.classificados)
+    client.get("/fase")
+    assert _valores(jogo.classificados) == _com_um_premio(jogo, antes)
+
+    _trocar_pesos()
+
+    assert persistencia.carregar_jogo_salvo(jogo.nome_save)["pesos"] == PESOS_NOVOS
+    assert _valores_do_save(jogo.nome_save) == antes
+
+
+@pytest.mark.parametrize("carregado", [False, True], ids=["jogo_novo", "save_carregado"])
+def test_trocar_pesos_e_recarregar_da_um_premio_so_aos_bots(carregado):
+    jogo = _novo_jogo()
+    if carregado:
+        jogo = _carregar(jogo.nome_save)
+    antes = _valores(jogo.classificados)
+    client.get("/fase")
+    _trocar_pesos()
+
+    jogo = _carregar(jogo.nome_save)
+    client.get("/fase")
+
+    assert _valores(jogo.classificados) == _com_um_premio(jogo, antes)
+
+
+def test_trocar_pesos_depois_da_ida_mantem_a_fase_parcial_e_um_premio_so():
+    jogo = _novo_jogo()
+    antes = _valores(jogo.classificados)
+    client.get("/fase")
+    esperado = _com_um_premio(jogo, antes)
+    assert client.post("/fase/partida/jogar", follow_redirects=False).status_code == 303
+    fase_parcial = persistencia.carregar_jogo_salvo(jogo.nome_save)["fase_parcial"]
+    assert fase_parcial is not None
+
+    _trocar_pesos()
+
+    assert persistencia.carregar_jogo_salvo(jogo.nome_save)["fase_parcial"] == fase_parcial
+    assert _valores_do_save(jogo.nome_save) == esperado
+
+    jogo = _carregar(jogo.nome_save)
+    client.get("/fase")
+
+    assert _valores(jogo.classificados) == esperado
+
+
+def test_trocar_pesos_nao_troca_os_objetos_da_memoria():
+    jogo = _novo_jogo()
+    client.get("/fase")
+
+    _trocar_pesos()
+
+    do_roster = {time.id: time for time in jogo.times_do_campeonato}
+    assert all(time is do_roster[time.id] for time in jogo.classificados)
+    assert jogo.time_escolhido is do_roster[IDS_COPA[0]]
