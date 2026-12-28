@@ -4,15 +4,31 @@ from catalogo import nome_para_exibir
 from cores import COR_TXT
 from equipe import Equipe
 from estatisticas import detalhe_do_confronto
+from investimento import (
+    COTA_POR_TEMPORADA,
+    FORCA_MAXIMA,
+    PRECO_PACOTE_MARKETING,
+    TORCEDORES_POR_PACOTE,
+    Compra,
+    Evolucao,
+    custo_da_compra,
+    custo_do_ponto,
+    dinheiro_disponivel,
+    erros_da_compra,
+    maximo_de_pacotes,
+    maximo_de_pontos,
+    rivais_que_mais_cresceram,
+    virar_temporada,
+)
 from partida import PESO_MAXIMO, PESO_MINIMO, Pesos
 from campeonato import (
+    completar_elenco,
     gerar_rodadas,
     exibir_rodada,
     montar_classificacao,
     placar_ida_e_volta,
     registro_da_fase,
     sortear_classificados,
-    unificar_time_escolhido,
 )
 from persistencia import (
     MENSAGEM_SAVE_TRAVADO,
@@ -264,6 +280,124 @@ def menu_pos_temporada(campeonato, temporada, campeao, historico):
             print(COR_TXT.ERRO, "Opção inválida.", COR_TXT.NORMAL)
 
 
+def _exibir_opcoes_de_investimento(time: Equipe, temporada: int, pesos: Pesos) -> None:
+    """Mostra saldo, cota, preços e avisos da etapa de investimento."""
+    disponivel = dinheiro_disponivel(time)
+    print(f"\n=== Investimento para a temporada {temporada} ===")
+    print(f"{time.nome}: ⚡ força {time.forca}/{FORCA_MAXIMA} | 👥 {time.fas:,} torcedores")
+    print(
+        f"💰 Saldo R$ {time.financas:,} + cota da temporada R$ {COTA_POR_TEMPORADA:,} "
+        f"= R$ {disponivel:,} disponíveis"
+    )
+    if time.forca < FORCA_MAXIMA:
+        print(
+            f"Reforços: o próximo ponto de força custa R$ {custo_do_ponto(time.forca + 1):,} e cada ponto "
+            f"é mais caro que o anterior (dá para comprar até {maximo_de_pontos(time.forca, disponivel)})."
+        )
+    else:
+        print("Reforços: a força do time já está no máximo.")
+    print(
+        f"Marketing: cada pacote custa R$ {PRECO_PACOTE_MARKETING:,} e traz {TORCEDORES_POR_PACOTE:,} "
+        f"torcedores (dá para comprar até {maximo_de_pacotes(disponivel)})."
+    )
+
+    if pesos.financas > 0:
+        avisos = ["Guarde uma reserva: o dinheiro em caixa também ajuda nas partidas."]
+    else:
+        avisos = ["O peso das finanças é 0: o dinheiro guardado não muda as partidas."]
+    if pesos.forca == 0:
+        avisos.append("O peso da força é 0: reforços não mudam as partidas.")
+    if pesos.torcida == 0:
+        avisos.append("O peso da torcida é 0: marketing não muda as partidas.")
+    for aviso in avisos:
+        print(COR_TXT.ATENCAO, aviso, COR_TXT.NORMAL)
+
+
+def _pedir_compra(time: Equipe) -> Compra:
+    """Pede os pontos de força e os pacotes de marketing, repetindo cada
+    pergunta até a compra ser válida (`investimento.erros_da_compra`)."""
+    disponivel = dinheiro_disponivel(time)
+
+    maximo = maximo_de_pontos(time.forca, disponivel)
+    while True:
+        compra = Compra(pontos_forca=escolher_valor(f"Pontos de força (0 a {maximo}): ", 0))
+        erros = erros_da_compra(time, compra)
+        if not erros:
+            break
+        print(COR_TXT.ERRO, " ".join(erros), COR_TXT.NORMAL)
+
+    pontos = compra.pontos_forca
+    maximo = maximo_de_pacotes(disponivel - custo_da_compra(time.forca, compra))
+    while True:
+        compra = Compra(pontos, escolher_valor(f"Pacotes de marketing (0 a {maximo}): ", 0))
+        erros = erros_da_compra(time, compra)
+        if not erros:
+            return compra
+        print(COR_TXT.ERRO, " ".join(erros), COR_TXT.NORMAL)
+
+
+def _confirmar_compra(time: Equipe, compra: Compra) -> bool:
+    """Mostra o total da compra (já validada) e pergunta se é para fechar."""
+    custo = custo_da_compra(time.forca, compra)
+    print(
+        f"\nTotal: R$ {custo:,} (+{compra.pontos_forca} de força, "
+        f"+{compra.pacotes_marketing * TORCEDORES_POR_PACOTE:,} torcedores). "
+        f"Sobram R$ {dinheiro_disponivel(time) - custo:,}."
+    )
+    while True:
+        resposta = input("Confirmar o investimento? (s/n): ").strip().lower()
+        if resposta in ("s", "n"):
+            return resposta == "s"
+        print(COR_TXT.ERRO, "Responda 's' ou 'n'.", COR_TXT.NORMAL)
+
+
+def escolher_investimento(time: Equipe, temporada: int, pesos: Pesos) -> Compra | None:
+    """Etapa de investimento antes da `temporada` (E-024). Devolve a compra
+    do jogador (`Compra()` se pulou) ou `None` se ele quis sair.
+
+    Só pergunta: a cota e as compras são aplicadas por quem chama, com
+    `investimento.virar_temporada`.
+    """
+    while True:
+        _exibir_opcoes_de_investimento(time, temporada, pesos)
+        escolha = input(
+            "\nENTER para pular e guardar o dinheiro, 's' para investir, "
+            "ou digite 'sair' para voltar ao menu: "
+        ).strip().lower()
+        if escolha == "":
+            return Compra()
+        if escolha == "sair":
+            return None
+        if escolha != "s":
+            print(COR_TXT.ERRO, "Opção inválida.", COR_TXT.NORMAL)
+            continue
+        compra = _pedir_compra(time)
+        if _confirmar_compra(time, compra):
+            return compra
+
+
+def _texto_da_evolucao(evolucao: Evolucao) -> str:
+    """`São Paulo: força 50 -> 55 (+5) | torcida 1,000 -> 31,000 (+30,000)`."""
+    ganho_forca = evolucao.forca_depois - evolucao.forca_antes
+    ganho_torcida = evolucao.torcida_depois - evolucao.torcida_antes
+    return (
+        f"{nome_para_exibir(evolucao.id_time)}: "
+        f"força {evolucao.forca_antes} -> {evolucao.forca_depois} (+{ganho_forca}) | "
+        f"torcida {evolucao.torcida_antes:,} -> {evolucao.torcida_depois:,} (+{ganho_torcida:,})"
+    )
+
+
+def exibir_resumo_do_investimento(evolucoes: list[Evolucao], time: Equipe) -> None:
+    """Mostra o que mudou no time do jogador e os rivais que mais cresceram."""
+    do_jogador = next(evolucao for evolucao in evolucoes if evolucao.id_time == time.id)
+    print("\n--- Resumo dos investimentos ---")
+    print(_texto_da_evolucao(do_jogador))
+    print(f"Gasto: R$ {do_jogador.gasto:,} | Saldo: R$ {time.financas:,}")
+    print("Rivais que mais cresceram:")
+    for evolucao in rivais_que_mais_cresceram(evolucoes, time.id):
+        print(f"- {_texto_da_evolucao(evolucao)}")
+
+
 def _salvar_com_retentativa(*args, **kwargs) -> bool:
     """Chama `salvar_jogo(*args, **kwargs)`; se o save estiver travado, avisa e deixa o
     jogador tentar de novo (ENTER, sem limite) ou desistir ('sair').
@@ -309,10 +443,18 @@ def rodar_temporada(
     Configurações da carreira (E-023-T14): `config` no prompt entre fases e
     a opção do `menu_pos_temporada` trocam os pesos e regravam o mesmo
     retrato com eles; a próxima fase já é simulada com os pesos novos.
+
+    Investimento (E-024): com `classificados=None` e `historico`, a virada
+    começa pela etapa de investimento. Cota, compras (do jogador e dos
+    rivais) e sorteio acontecem juntos, ao confirmar ou pular, e vão para o
+    save numa gravação só; `sair` não muda nada e carregar volta à etapa.
+    Por isso `time_escolhido` e os `classificados` precisam ser os próprios
+    objetos de `times`, o elenco inteiro que vai em toda gravação.
     """
     historico = historico or []
     fases_da_temporada = list(fases_da_temporada or [])
     pesos = pesos if pesos is not None else Pesos()
+    evolucoes = None
 
     if classificados is None:
         fases_da_temporada = []  # temporada recém-sorteada não tem fases jogadas
@@ -320,9 +462,16 @@ def rodar_temporada(
         if len(times) < 2:
             print(COR_TXT.ERRO, "Esse campeonato não tem equipes suficientes para a nova temporada.", COR_TXT.NORMAL)
             return
+        if historico:
+            compra = escolher_investimento(time_escolhido, temporada, pesos)
+            if compra is None:
+                print("\nNada foi investido. Use 'Carregar jogo' no menu para voltar a esta etapa.")
+                return
+            evolucoes = virar_temporada(times, time_escolhido, compra)
         classificados = sortear_classificados(times)
         if not _salvar_com_retentativa(
-            nome_save, campeonato, time_escolhido, temporada, classificados, historico, pesos=pesos
+            nome_save, campeonato, time_escolhido, temporada, classificados, historico,
+            pesos=pesos, elenco=times,
         ):
             return
 
@@ -333,19 +482,21 @@ def rodar_temporada(
         # Se o jogador desistir de salvar (save travado), o jogo segue em memória.
         _salvar_com_retentativa(
             nome_save, campeonato, time_escolhido, temporada, classificados_da_fase, historico,
-            list(fases_da_temporada), pesos=pesos, fase_parcial=parcial,
+            list(fases_da_temporada), pesos=pesos, fase_parcial=parcial, elenco=times,
         )
 
     os.system('cls')
     print("Campeonato:", campeonato)
     print("Temporada:", temporada)
     print("Seu time:", time_escolhido)
+    if evolucoes is not None:
+        exibir_resumo_do_investimento(evolucoes, time_escolhido)
 
     def gravar_fase_fechada():
         # Fase fechada: o retrato vai sem fase parcial (apaga a gravada).
         return _salvar_com_retentativa(
             nome_save, campeonato, time_escolhido, temporada, classificados_da_fase, historico,
-            list(fases_da_temporada), pesos=pesos,
+            list(fases_da_temporada), pesos=pesos, elenco=times,
         )
 
     # Mudar os pesos em `config` recomeça o generator a partir da próxima
@@ -383,7 +534,8 @@ def rodar_temporada(
 
                 proxima_temporada = temporada + 1
                 if not _salvar_com_retentativa(
-                    nome_save, campeonato, time_escolhido, proxima_temporada, None, historico, pesos=pesos
+                    nome_save, campeonato, time_escolhido, proxima_temporada, None, historico,
+                    pesos=pesos, elenco=times,
                 ):
                     return
 
@@ -395,7 +547,8 @@ def rodar_temporada(
                     # Mesmo retrato do fim da temporada, com os pesos novos.
                     # Se o jogador desistir de salvar, os pesos seguem em memória.
                     _salvar_com_retentativa(
-                        nome_save, campeonato, time_escolhido, proxima_temporada, None, historico, pesos=pesos
+                        nome_save, campeonato, time_escolhido, proxima_temporada, None, historico,
+                        pesos=pesos, elenco=times,
                     )
 
                 if escolha:
@@ -453,7 +606,9 @@ def novo_jogo(equipes):
     temporada = 2026
     classificados = sortear_classificados(times)
     nome_save = gerar_nome_save()
-    if not _salvar_com_retentativa(nome_save, campeonato, time_escolhido, temporada, classificados, pesos=pesos):
+    if not _salvar_com_retentativa(
+        nome_save, campeonato, time_escolhido, temporada, classificados, pesos=pesos, elenco=times
+    ):
         return
     print(COR_TXT.SUCESSO, f"Nova carreira criada: {nome_save}", COR_TXT.NORMAL)
     rodar_temporada(nome_save, campeonato, time_escolhido, temporada, classificados, times, [], [], pesos)
@@ -466,10 +621,10 @@ def carregar_jogo(equipes):
 
     dados = carregar_jogo_salvo(nome_save)
     campeonato = dados["campeonato"]
-    # B-020: no elenco base, o time do jogador é o `time_escolhido` carregado
-    # (com os títulos da carreira) — vale para o sorteio de agora e dos próximos.
-    # Os demais times são cópias, para a carreira não alterar o elenco base.
-    times = unificar_time_escolhido(dados["time_escolhido"], _copiar_times(equipes.get(campeonato, [])))
+    # Os times do save (com a evolução da carreira) no lugar dos do elenco base;
+    # `time_escolhido` e `classificados` são os mesmos objetos de `elenco`. Rival
+    # ausente (save antigo) entra como cópia, para não alterar o elenco base.
+    times = completar_elenco(dados["elenco"], _copiar_times(equipes.get(campeonato, [])))
     historico = dados.get("historico", [])
     rodar_temporada(
         nome_save,

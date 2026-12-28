@@ -2,9 +2,11 @@ import random
 
 import pytest
 
+import investimento
 import menu
 import persistencia
 from equipe import Equipe
+from investimento import Compra
 from partida import Pesos
 
 
@@ -214,6 +216,7 @@ def test_carregar_jogo_repassa_as_fases_do_save(monkeypatch):
     dados = {
         "campeonato": "Campeonato Teste",
         "time_escolhido": times[0],
+        "elenco": times,
         "temporada": 2026,
         "classificados": [times[0], times[2]],
         "historico": [],
@@ -237,6 +240,7 @@ def test_carregar_jogo_save_sem_chave_de_fases_repassa_lista_vazia(monkeypatch):
     dados = {
         "campeonato": "Campeonato Teste",
         "time_escolhido": times[0],
+        "elenco": times,
         "temporada": 2026,
         "classificados": [times[0], times[2]],
         "historico": [],
@@ -575,6 +579,7 @@ def test_carregar_jogo_repassa_pesos_e_fase_parcial(monkeypatch):
     dados = {
         "campeonato": "Campeonato Teste",
         "time_escolhido": times[0],
+        "elenco": times,
         "temporada": 2026,
         "classificados": list(times),
         "historico": [],
@@ -894,3 +899,347 @@ def test_time_escolhido_e_o_mesmo_objeto_da_lista_e_nao_do_elenco_base(monkeypat
     assert any(time is escolhido for time in classificados)
     ids_base = {id(time) for time in times}
     assert not any(id(time) in ids_base for time in jogados + classificados)
+
+
+# --- Etapa de investimento entre as temporadas (E-024-T5) ---
+
+HISTORICO_2026 = [{
+    "temporada": 2026,
+    "campeao": 902,
+    "fases": [{"nome_fase": "Final - Campeonato Teste", "confrontos": [[901, 902, 902, 1, 2]]}],
+}]
+
+
+def _times_evoluidos():
+    """Quatro times com valores diferentes entre si e do elenco base."""
+    times = _quatro_times()
+    for indice, time in enumerate(times):
+        time.forca = 40 + 5 * indice
+        time.financas = 3_000_000 + 1_000_000 * indice
+        time.fas = 100_000 + 10_000 * indice
+    return times
+
+
+@pytest.fixture
+def entre_temporadas(temporada_previsivel):
+    """Carreira do Time A salva entre a 2026 e a 2027. Devolve
+    `(nome_save, times)`, com os times como estão no save."""
+    nome = persistencia.gerar_nome_save()
+    times = _times_evoluidos()
+    persistencia.salvar_jogo(nome, "Campeonato Teste", times[0], 2027, None, HISTORICO_2026, elenco=times)
+    return nome, times
+
+
+def _por_id(times):
+    return {time.id: time.to_dict() for time in times}
+
+
+def _parar_depois_de_gravar(monkeypatch):
+    """A temporada nova é sorteada e gravada, mas nenhuma fase é jogada."""
+    monkeypatch.setattr(menu, "gerar_rodadas", lambda *args, **kwargs: iter(()))
+
+
+def _virada_esperada(times, compra, semente):
+    """Valores dos times depois da virada com essa semente (em cópias)."""
+    copias = menu._copiar_times(times)
+    random.seed(semente)
+    investimento.virar_temporada(copias, copias[0], compra)
+    return _por_id(copias)
+
+
+def test_investir_grava_a_temporada_nova_com_forca_torcida_e_saldo(monkeypatch, capsys, entre_temporadas):
+    nome, times = entre_temporadas
+    jogador = times[0]
+    compra = Compra(pontos_forca=3, pacotes_marketing=2)
+    esperado = _virada_esperada(times, compra, semente=7)
+    _parar_depois_de_gravar(monkeypatch)
+    _simular_teclado(monkeypatch, ["s", "3", "2", "s"])
+    random.seed(7)
+
+    _carregar_pelo_menu(monkeypatch, nome, _quatro_times())
+
+    salvo = persistencia.carregar_jogo_salvo(nome)
+    assert salvo["temporada"] == 2027
+    assert sorted(time.id for time in salvo["classificados"]) == [901, 902, 903, 904]
+    assert salvo["historico"] == HISTORICO_2026
+    escolhido = salvo["time_escolhido"]
+    custo = investimento.custo_da_compra(jogador.forca, compra)
+    assert escolhido.forca == jogador.forca + 3
+    assert escolhido.fas == jogador.fas + 2 * investimento.TORCEDORES_POR_PACOTE
+    assert escolhido.financas == jogador.financas + investimento.COTA_POR_TEMPORADA - custo
+    assert _por_id(salvo["elenco"]) == esperado  # rivais também investiram
+
+    saida = capsys.readouterr().out
+    resumo = saida[saida.index("--- Resumo dos investimentos ---"):]
+    assert f"Time #901: força {jogador.forca} -> {escolhido.forca} (+3)" in resumo
+    assert f"Gasto: R$ {custo:,} | Saldo: R$ {escolhido.financas:,}" in resumo
+    assert resumo.count("\n- ") == 3
+
+
+def test_enter_pula_o_investimento_mas_recebe_a_cota(monkeypatch, entre_temporadas):
+    nome, times = entre_temporadas
+    esperado = _virada_esperada(times, Compra(), semente=8)
+    _parar_depois_de_gravar(monkeypatch)
+    _simular_teclado(monkeypatch, [""])
+    random.seed(8)
+
+    _carregar_pelo_menu(monkeypatch, nome, _quatro_times())
+
+    salvo = persistencia.carregar_jogo_salvo(nome)
+    assert salvo["classificados"] is not None
+    assert salvo["time_escolhido"].financas == times[0].financas + investimento.COTA_POR_TEMPORADA
+    assert salvo["time_escolhido"].forca == times[0].forca
+    assert _por_id(salvo["elenco"]) == esperado
+
+
+def test_sair_da_etapa_nao_grava_e_carregar_volta_a_ela_sem_cota_em_dobro(monkeypatch, entre_temporadas):
+    nome, times = entre_temporadas
+    _parar_depois_de_gravar(monkeypatch)
+    # Na segunda vez monta uma compra e desiste antes de confirmar.
+    for respostas in (["sair"], ["s", "1", "1", "n", "sair"]):
+        _simular_teclado(monkeypatch, respostas)
+        _carregar_pelo_menu(monkeypatch, nome, _quatro_times())
+
+        salvo = persistencia.carregar_jogo_salvo(nome)
+        assert salvo["temporada"] == 2027 and salvo["classificados"] is None
+        assert _por_id(salvo["elenco"]) == _por_id(times)
+
+    _simular_teclado(monkeypatch, [""])
+    _carregar_pelo_menu(monkeypatch, nome, _quatro_times())
+
+    escolhido = persistencia.carregar_jogo_salvo(nome)["time_escolhido"]
+    assert escolhido.financas == times[0].financas + investimento.COTA_POR_TEMPORADA
+
+
+def test_seguir_para_a_proxima_temporada_abre_a_etapa_uma_vez(monkeypatch, temporada_previsivel):
+    """Novo jogo não abre a etapa; ela vem entre a primeira e a segunda."""
+    seguir = iter([True, False])
+    monkeypatch.setattr(menu, "menu_pos_temporada", lambda *args: next(seguir))
+    etapas = []
+
+    def etapa(time, temporada, pesos):
+        etapas.append((time.id, temporada))
+        return Compra()
+
+    monkeypatch.setattr(menu, "escolher_investimento", etapa)
+
+    _iniciar_carreira(monkeypatch, _quatro_times())
+
+    assert etapas == [(901, 2027)]
+
+
+def test_carregar_no_meio_da_temporada_nao_abre_a_etapa_nem_paga_cota(monkeypatch, temporada_previsivel):
+    nome = persistencia.gerar_nome_save()
+    times = _times_evoluidos()
+    persistencia.salvar_jogo(nome, "Campeonato Teste", times[0], 2027, list(times), HISTORICO_2026, elenco=times)
+
+    def etapa_proibida(*args):
+        raise AssertionError("a etapa não deveria abrir no meio da temporada")
+
+    monkeypatch.setattr(menu, "escolher_investimento", etapa_proibida)
+    _input_por_trecho(monkeypatch, {"próxima fase": "sair"}, padrao="")
+
+    _carregar_pelo_menu(monkeypatch, nome, _quatro_times())
+
+    salvo = persistencia.carregar_jogo_salvo(nome)
+    assert len(salvo["fases_da_temporada"]) == 1
+    # Só o prêmio de quem venceu a semifinal, sem cota para ninguém.
+    vivos = {time.id for time in salvo["classificados"]}
+    for antes, depois in zip(times, salvo["elenco"]):
+        premio = Equipe.PREMIO_VITORIA if depois.id in vivos else 0
+        assert (depois.id, depois.financas, depois.forca) == (antes.id, antes.financas + premio, antes.forca)
+
+
+def test_rivais_eliminados_continuam_evoluidos_ao_sair_carregar_e_terminar(monkeypatch, entre_temporadas):
+    """Investe, joga a semifinal, sai, carrega e termina: a evolução dos
+    eliminados continua no save, somada só ao resultado dos jogos."""
+    nome, times = entre_temporadas
+    esperado = _virada_esperada(times, Compra(), semente=9)
+    _input_por_trecho(monkeypatch, {"próxima fase": "sair"}, padrao="")
+    random.seed(9)
+    _carregar_pelo_menu(monkeypatch, nome, _quatro_times())
+
+    meio = persistencia.carregar_jogo_salvo(nome)
+    vivos = {time.id for time in meio["classificados"]}
+    assert len(vivos) == 2
+    assert {time.id: time.forca for time in meio["elenco"]} == {i: t["forca"] for i, t in esperado.items()}
+    eliminados = {i: time for i, time in _por_id(meio["elenco"]).items() if i not in vivos}
+    for id_time, time in eliminados.items():
+        assert time["financas"] == esperado[id_time]["financas"]
+        assert time["fas"] == esperado[id_time]["fas"] - Equipe.FAS_PERDIDOS_NA_ELIMINACAO
+
+    _input_por_trecho(monkeypatch, {}, padrao="")
+    _carregar_pelo_menu(monkeypatch, nome, _quatro_times())
+
+    fim = persistencia.carregar_jogo_salvo(nome)
+    assert fim["temporada"] == 2028 and fim["classificados"] is None
+    depois = _por_id(fim["elenco"])
+    assert {i: depois[i] for i in eliminados} == eliminados
+    # O que os finalistas ganharam depois de carregar chegou ao elenco.
+    campeao = fim["historico"][-1]["campeao"]
+    antes = _por_id(meio["elenco"])[campeao]
+    assert depois[campeao]["titulos"] == antes["titulos"] + 1
+    assert depois[campeao]["financas"] == antes["financas"] + Equipe.PREMIO_VITORIA + Equipe.PREMIO_TITULO
+
+
+def test_rival_campeao_de_carreira_carregada_no_meio_leva_o_titulo_ao_elenco(monkeypatch, temporada_previsivel):
+    """Os classificados carregados são os objetos do elenco: o que um rival
+    ganha no jogo é gravado com `classificados=None`."""
+    nome = persistencia.gerar_nome_save()
+    times = _times_evoluidos()
+    # Jogador = Time D; quem tem o menor id (Time A) é sempre o campeão.
+    persistencia.salvar_jogo(nome, "Campeonato Teste", times[3], 2027, list(times), HISTORICO_2026, elenco=times)
+    _input_por_trecho(monkeypatch, {}, padrao="")
+
+    _carregar_pelo_menu(monkeypatch, nome, _quatro_times())
+
+    salvo = persistencia.carregar_jogo_salvo(nome)
+    assert salvo["classificados"] is None
+    campeao = _por_id(salvo["elenco"])[901]
+    assert campeao["titulos"] == times[0].titulos + 1
+    assert campeao["financas"] == times[0].financas + 2 * Equipe.PREMIO_VITORIA + Equipe.PREMIO_TITULO
+
+
+def test_toda_gravacao_do_terminal_leva_o_elenco_inteiro(monkeypatch, terminal_real):
+    """Novo jogo, ida, volta empatada, fase fechada, `config`, fim de
+    temporada, opção 6 e temporada nova: nenhuma grava sem o elenco."""
+    from partida import Partida
+
+    gravacoes = []
+
+    def salvar(nome, campeonato, time, temporada, classificados, *args, **kwargs):
+        parcial = kwargs.get("fase_parcial")
+        if classificados is None:
+            momento = "fim"
+        elif parcial is not None:
+            momento = "ida" if parcial["pendente"]["volta"] is None else "volta"
+        else:
+            momento = "sorteio" if len(classificados) == 4 else "fase"
+        gravacoes.append((momento, temporada, [t.id for t in kwargs.get("elenco") or []]))
+
+    def penaltis(time_a, time_b, interativo=False):
+        """O jogador (menor id) sempre passa."""
+        return (time_a, 5, 4) if time_a.id < time_b.id else (time_b, 4, 5)
+
+    monkeypatch.setattr("campeonato.simular_partida", lambda m, v, pesos, rng=None: Partida(m, v, 1, 1))
+    monkeypatch.setattr("campeonato.disputa_penaltis", penaltis)
+    monkeypatch.setattr(menu, "salvar_jogo", salvar)
+    fim_de_temporada = iter([menu.CONFIGURAR_PESOS, True, False])
+    monkeypatch.setattr(menu, "menu_pos_temporada", lambda *args: next(fim_de_temporada))
+    monkeypatch.setattr(menu, "configurar_pesos", lambda pesos: Pesos(mando=0))
+    entre_fases = iter(["config"])
+
+    def responder(mensagem=""):
+        if mensagem == "> ":
+            return "1"
+        return next(entre_fases, "") if "próxima fase" in mensagem else ""
+
+    monkeypatch.setattr("builtins.input", responder)
+
+    menu.novo_jogo({"Campeonato Teste": _quatro_times()})
+
+    assert [momento for momento, temporada, _ in gravacoes if temporada == 2026] == [
+        "sorteio", "ida", "volta", "fase", "fase", "ida", "volta",
+    ]
+    assert [momento for momento, temporada, _ in gravacoes if temporada == 2027][:3] == ["fim", "fim", "sorteio"]
+    assert all(elenco == [901, 902, 903, 904] for *_, elenco in gravacoes)
+
+
+def test_rival_ausente_de_save_antigo_entra_com_o_valor_base_e_passa_a_ser_salvo(monkeypatch, temporada_previsivel):
+    nome = persistencia.gerar_nome_save()
+    jogador = _times_evoluidos()[0]
+    persistencia.salvar_jogo(nome, "Campeonato Teste", jogador, 2027, None, HISTORICO_2026)
+    base = _quatro_times()
+    antes = _valores(base)
+    esperado = _virada_esperada([jogador] + base[1:], Compra(), semente=6)
+    _parar_depois_de_gravar(monkeypatch)
+    _simular_teclado(monkeypatch, [""])
+    random.seed(6)
+
+    _carregar_pelo_menu(monkeypatch, nome, base)
+
+    assert _por_id(persistencia.carregar_jogo_salvo(nome)["elenco"]) == esperado
+    assert _valores(base) == antes
+
+
+def test_compra_invalida_mostra_o_erro_e_pergunta_de_novo(monkeypatch, capsys):
+    time = _times_evoluidos()[0]
+    antes = time.to_dict()
+    acima_da_forca = investimento.FORCA_MAXIMA - time.forca + 1
+    caro = investimento.maximo_de_pontos(time.forca, investimento.dinheiro_disponivel(time)) + 1
+    acima_do_limite = investimento.LIMITE_PACOTES_MARKETING + 1
+    _simular_teclado(monkeypatch, [
+        "talvez", "s", str(acima_da_forca), str(caro), "1", str(acima_do_limite), "0", "talvez", "s",
+    ])
+
+    compra = menu.escolher_investimento(time, 2027, Pesos())
+
+    assert compra == Compra(pontos_forca=1)
+    assert time.to_dict() == antes  # a etapa só pergunta
+    saida = capsys.readouterr().out
+    assert "Opção inválida." in saida
+    for invalida in (Compra(acima_da_forca), Compra(caro), Compra(1, acima_do_limite)):
+        erros = investimento.erros_da_compra(time, invalida)
+        assert erros and all(erro in saida for erro in erros)
+    assert "Responda 's' ou 'n'." in saida
+
+
+def test_etapa_mostra_saldo_cota_e_precos(monkeypatch, capsys):
+    time = _times_evoluidos()[0]
+    _simular_teclado(monkeypatch, ["sair"])
+
+    assert menu.escolher_investimento(time, 2027, Pesos()) is None
+
+    saida = capsys.readouterr().out
+    assert "Investimento para a temporada 2027" in saida
+    for valor in (
+        time.financas,
+        investimento.COTA_POR_TEMPORADA,
+        investimento.dinheiro_disponivel(time),
+        investimento.custo_do_ponto(time.forca + 1),
+        investimento.PRECO_PACOTE_MARKETING,
+    ):
+        assert f"R$ {valor:,}" in saida
+    assert "Guarde uma reserva" in saida
+    assert "é 0:" not in saida
+
+
+def test_etapa_avisa_quando_o_peso_e_zero(monkeypatch, capsys):
+    _simular_teclado(monkeypatch, [""])
+
+    menu.escolher_investimento(_times_evoluidos()[0], 2027, Pesos(forca=0, financas=0, torcida=0))
+
+    saida = capsys.readouterr().out
+    assert "O peso da força é 0" in saida
+    assert "O peso da torcida é 0" in saida
+    assert "O peso das finanças é 0" in saida
+    assert "Guarde uma reserva" not in saida
+
+
+def test_etapa_com_forca_maxima_so_aceita_marketing(monkeypatch, capsys):
+    time = _times_evoluidos()[0]
+    time.forca = investimento.FORCA_MAXIMA
+    _simular_teclado(monkeypatch, ["s", "1", "0", "1", "s"])
+
+    assert menu.escolher_investimento(time, 2027, Pesos()) == Compra(pacotes_marketing=1)
+    assert "já está no máximo" in capsys.readouterr().out
+
+
+def test_texto_negativo_e_soma_acima_do_saldo_sao_recusados(monkeypatch, capsys):
+    """Cada parte cabe no dinheiro sozinha, mas a soma das duas não."""
+    time = _times_evoluidos()[0]
+    disponivel = investimento.dinheiro_disponivel(time)
+    pontos = investimento.maximo_de_pontos(time.forca, disponivel)
+    pacotes = investimento.maximo_de_pacotes(disponivel)
+    assert not investimento.erros_da_compra(time, Compra(0, pacotes))
+    erros_da_soma = investimento.erros_da_compra(time, Compra(pontos, pacotes))
+    assert erros_da_soma
+    _simular_teclado(monkeypatch, [
+        "s", "abc", "-1", "1.5", "", str(pontos), "xyz", "-2", str(pacotes), "0", "s",
+    ])
+
+    assert menu.escolher_investimento(time, 2027, Pesos()) == Compra(pontos_forca=pontos)
+
+    saida = capsys.readouterr().out
+    assert saida.count("Digite um número inteiro") == 6
+    assert erros_da_soma[0] in saida

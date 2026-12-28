@@ -13,6 +13,7 @@ import persistencia
 from dados import conexao
 from dados.conexao import abrir
 from equipe import Equipe
+from investimento import COTA_POR_TEMPORADA
 
 CAMPEONATO = "Campeonato Teste"
 NOME_SAVE = "1_01_01_2026"
@@ -272,3 +273,54 @@ def test_final_com_save_travado_e_enter_segue_para_o_menu_pos_temporada(monkeypa
     assert len(chamadas) == 2
     assert chamadas[0] == chamadas[1]  # tentou de novo com o mesmo retrato
     assert len(pos_temporada) == 1
+
+
+# --- etapa de investimento (E-024-T5) -----------------------------------------
+
+
+def _salvar_entre_temporadas(times):
+    """Carreira do primeiro time pronta para a etapa de investimento de 2027."""
+    historico = [{"temporada": 2026, "campeao": times[1].id, "fases": []}]
+    persistencia.salvar_jogo(NOME_SAVE, CAMPEONATO, times[0], 2027, None, historico, elenco=times)
+
+
+@pytest.mark.parametrize("respostas", [["", "sair"], ["", "", "sair"]], ids=["sair", "enter_e_sair"])
+def test_investimento_com_save_travado_e_sair_nao_muda_o_disco(monkeypatch, times, respostas):
+    _salvar_entre_temporadas(times)
+    caminho = persistencia._caminho_save(NOME_SAVE)
+    antes = _ler_bytes(caminho)
+    chamadas = []
+    monkeypatch.setattr(menu, "salvar_jogo", _salvar_que_falha(None, chamadas))
+    monkeypatch.setattr(menu, "escolher_save", lambda acao: NOME_SAVE)
+    entradas = iter(respostas)  # o primeiro ENTER pula o investimento
+    monkeypatch.setattr("builtins.input", lambda _mensagem="": next(entradas))
+
+    menu.carregar_jogo({CAMPEONATO: times})
+
+    assert len(chamadas) == len(respostas) - 1
+    assert _ler_bytes(caminho) == antes
+
+
+def test_investimento_com_save_travado_e_enter_paga_uma_cota_so(monkeypatch, times):
+    _salvar_entre_temporadas(times)
+    tentativas = []
+
+    def salvar_travando_uma_vez(*args, **kwargs):
+        tentativas.append(args)
+        if len(tentativas) == 1:
+            raise persistencia.SaveTravado(persistencia.MENSAGEM_SAVE_TRAVADO)
+        persistencia.salvar_jogo(*args, **kwargs)
+
+    monkeypatch.setattr(menu, "salvar_jogo", salvar_travando_uma_vez)
+    monkeypatch.setattr(menu, "escolher_save", lambda acao: NOME_SAVE)
+    monkeypatch.setattr(menu, "gerar_rodadas", lambda *args, **kwargs: iter(()))
+    monkeypatch.setattr(menu.os, "system", lambda comando: 0)
+    entradas = iter(["", ""])  # pula o investimento; tenta gravar de novo
+    monkeypatch.setattr("builtins.input", lambda _mensagem="": next(entradas))
+
+    menu.carregar_jogo({CAMPEONATO: times})
+
+    salvo = persistencia.carregar_jogo_salvo(NOME_SAVE)
+    assert len(tentativas) == 2
+    assert salvo["classificados"] is not None
+    assert salvo["time_escolhido"].financas == times[0].financas + COTA_POR_TEMPORADA

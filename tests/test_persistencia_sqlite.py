@@ -80,7 +80,8 @@ def test_temporadas_inteiras_pelo_terminal_acumulam_no_historico(monkeypatch, ti
     """Joga a 2026 inteira sem sair, segue para a 2027 e para no fim dela."""
     nome = persistencia.gerar_nome_save()
     time_escolhido = times[0]
-    monkeypatch.setattr("builtins.input", lambda mensagem="": "1")
+    # ENTER pula a etapa de investimento entre as temporadas (E-024).
+    monkeypatch.setattr("builtins.input", lambda mensagem="": "" if "para investir" in mensagem else "1")
 
     retratos_no_fim_da_temporada = []
 

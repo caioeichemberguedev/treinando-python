@@ -273,9 +273,10 @@ def test_pesos_nao_padrao_sobrevivem_a_salvar_carregar_e_configurar_no_terminal(
     assert dados["pesos"] == fim_de_temporada
     assert dados["temporada"] == 2027 and dados["classificados"] is None
 
-    # A temporada seguinte (sorteada ao carregar) já usa os últimos pesos.
+    # A temporada seguinte (sorteada ao carregar, depois de pular o
+    # investimento do E-024) já usa os últimos pesos.
     jogos_antes = len(registro)
-    _teclado(monkeypatch, {"jogo de volta": "", "próxima fase": ["sair"]})
+    _teclado(monkeypatch, {"para investir": "", "jogo de volta": "", "próxima fase": ["sair"]})
     _carregar_pelo_menu(monkeypatch, nome)
     assert len(registro) > jogos_antes
     assert all(pesos == fim_de_temporada for *_, pesos in registro[jogos_antes:])
