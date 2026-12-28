@@ -371,6 +371,18 @@ def test_exibicoes_com_id_desconhecido_mostram_time_numerado(monkeypatch, capsys
     assert "Vice-campeão: São Paulo" in saida
 
 
+# --- Entrada numérica com caractere que não é decimal (B-026) ---
+
+
+@pytest.mark.parametrize("entrada", ["²", "1²", "①"])
+def test_escolher_valor_recusa_digito_nao_decimal_e_pergunta_de_novo(monkeypatch, capsys, entrada):
+    """`"²".isdigit()` é verdadeiro, mas `int("²")` levanta `ValueError`."""
+    _simular_teclado(monkeypatch, [entrada, "2"])
+
+    assert menu.escolher_valor("> ", 1, 3) == 2
+    assert capsys.readouterr().out.count("Digite um número inteiro entre 1 e 3.") == 1
+
+
 # --- Ida e volta no terminal (E-023-T10) ---
 
 

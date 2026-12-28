@@ -47,7 +47,7 @@ from persistencia import (
 def escolher_valor(mensagem, minimo, maximo=None):
     while True:
         entrada = input(mensagem)
-        if entrada.isdigit():
+        if entrada.isdecimal():
             valor = int(entrada)
             if valor >= minimo and (maximo is None or valor <= maximo):
                 return valor
