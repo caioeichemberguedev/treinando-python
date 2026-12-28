@@ -3,10 +3,11 @@
 Módulo puro: sem I/O, sem web e sem acesso a banco. Terminal e web usam as
 mesmas funções.
 
-Modelo: na virada de temporada todo time recebe uma cota fixa e pode gastar
-o que tem em reforços (força, cada ponto mais caro que o anterior) e em
-marketing (pacotes de torcedores). O jogador escolhe a compra dele; os
-rivais sorteiam a deles. `virar_temporada` aplica tudo de uma vez.
+Modelo: na virada de temporada todo time recebe uma cota fixa mais a
+bilheteria (renda que cresce com a torcida) e pode gastar o que tem em
+reforços (força, cada ponto mais caro que o anterior) e em marketing
+(pacotes de torcedores). O jogador escolhe a compra dele; os rivais sorteiam
+a deles. `virar_temporada` aplica tudo de uma vez.
 """
 
 import random
@@ -19,11 +20,21 @@ COTA_POR_TEMPORADA = 4_000_000
 
 FORCA_MAXIMA = 100
 
-COEF_PRECO_FORCA = 2
-"""O ponto que leva o time à força `m` custa `COEF_PRECO_FORCA * m ** 3`."""
+COEF_PRECO_FORCA = 3
+"""O ponto que leva o time à força `m` custa `COEF_PRECO_FORCA * m ** 3`.
+
+Era 2 antes da bilheteria: com a renda extra, os rivais chegavam quase todos
+à força máxima em 10 temporadas.
+"""
+
+RENDA_POR_TORCEDOR = 10
+"""Bilheteria: R$ que cada torcedor rende ao time em toda virada.
+
+É o que faz misturar força e marketing render mais títulos que só força.
+"""
 
 PRECO_PACOTE_MARKETING = 1_000_000
-TORCEDORES_POR_PACOTE = 30_000
+TORCEDORES_POR_PACOTE = 60_000
 LIMITE_PACOTES_MARKETING = 10
 """Máximo de pacotes de marketing por time em cada virada."""
 
@@ -64,7 +75,7 @@ class Compra:
 
 @dataclass(frozen=True)
 class Evolucao:
-    """O que mudou em um time na virada (`gasto` em R$, sem contar a cota)."""
+    """O que mudou em um time na virada (`gasto` em R$, sem descontar cota e bilheteria)."""
 
     id_time: int
     forca_antes: int
@@ -115,9 +126,18 @@ def maximo_de_pacotes(dinheiro: int) -> int:
     return min(LIMITE_PACOTES_MARKETING, max(0, dinheiro) // PRECO_PACOTE_MARKETING)
 
 
+def renda_de_bilheteria(equipe: Equipe) -> int:
+    """Quanto (R$) a torcida atual da equipe rende na virada (só leitura).
+
+    Conta a torcida de antes das compras: marketing comprado agora só rende
+    a partir da próxima virada.
+    """
+    return equipe.fas * RENDA_POR_TORCEDOR
+
+
 def dinheiro_disponivel(equipe: Equipe) -> int:
-    """Saldo da equipe já com a cota da virada (só leitura, não paga a cota)."""
-    return equipe.financas + COTA_POR_TEMPORADA
+    """Saldo da equipe já com a cota e a bilheteria da virada (só leitura)."""
+    return equipe.financas + COTA_POR_TEMPORADA + renda_de_bilheteria(equipe)
 
 
 def erros_da_compra(equipe: Equipe, compra: Compra) -> list[str]:
@@ -175,7 +195,7 @@ def decidir_compra_do_rival(equipe: Equipe, rng: random.Random | None = None) ->
 
 
 def _aplicar_compra(equipe: Equipe, compra: Compra) -> Evolucao:
-    """Paga a cota, desconta a compra (já validada) e devolve o que mudou."""
+    """Paga cota e bilheteria, desconta a compra (já validada) e devolve o que mudou."""
     forca_antes, torcida_antes = equipe.forca, equipe.fas
     gasto = custo_da_compra(equipe.forca, compra)
     equipe.financas = dinheiro_disponivel(equipe) - gasto
@@ -197,7 +217,7 @@ def virar_temporada(
     compra: Compra,
     rng: random.Random | None = None,
 ) -> list[Evolucao]:
-    """Paga a cota a todos e aplica a compra do jogador e as dos rivais.
+    """Paga cota e bilheteria a todos e aplica a compra do jogador e as dos rivais.
 
     Altera as `Equipe`s de `times` e devolve uma `Evolucao` por time, na
     mesma ordem. Tudo é validado e decidido antes da primeira mudança, então

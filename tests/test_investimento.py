@@ -1,4 +1,4 @@
-"""Testes das regras de investimento entre temporadas (E-024-T1).
+"""Testes das regras de investimento entre temporadas (E-024-T1 e T10).
 
 Usam as constantes do módulo, não números fixos: a T2 pode ajustá-las.
 """
@@ -14,6 +14,7 @@ from investimento import (
     FORCA_MAXIMA,
     LIMITE_PACOTES_MARKETING,
     PRECO_PACOTE_MARKETING,
+    RENDA_POR_TORCEDOR,
     RIVAL_GASTO_MAXIMO,
     RIVAL_GASTO_MINIMO,
     TORCEDORES_POR_PACOTE,
@@ -27,15 +28,19 @@ from investimento import (
     erros_da_compra,
     maximo_de_pacotes,
     maximo_de_pontos,
+    renda_de_bilheteria,
     rivais_que_mais_cresceram,
     virar_temporada,
 )
 
 RICO = 1_000_000_000
 COMPRA_PEQUENA = Compra(pontos_forca=2, pacotes_marketing=1)
+FAS = 100_000
+RENDA_DA_VIRADA = COTA_POR_TEMPORADA + FAS * RENDA_POR_TORCEDOR
+"""O que um `_time()` padrão recebe na virada: cota + bilheteria."""
 
 
-def _time(id_time=1, forca=50, financas=10_000_000, fas=100_000):
+def _time(id_time=1, forca=50, financas=10_000_000, fas=FAS):
     return Equipe(f"Time {id_time}", financas=financas, fas=fas, forca=forca, id=id_time)
 
 
@@ -127,11 +132,20 @@ def test_maximo_de_pacotes(dinheiro, esperado):
     assert maximo_de_pacotes(dinheiro) == esperado
 
 
-def test_dinheiro_disponivel_soma_a_cota_sem_alterar_a_equipe():
+@pytest.mark.parametrize("fas", [0, 1, FAS, 2_345_678])
+def test_bilheteria_e_proporcional_a_torcida_sem_alterar_a_equipe(fas):
+    equipe = _time(fas=fas)
+    antes = equipe.to_dict()
+
+    assert renda_de_bilheteria(equipe) == fas * RENDA_POR_TORCEDOR
+    assert equipe.to_dict() == antes
+
+
+def test_dinheiro_disponivel_soma_cota_e_bilheteria_sem_alterar_a_equipe():
     equipe = _time()
     antes = equipe.to_dict()
 
-    assert dinheiro_disponivel(equipe) == antes["financas"] + COTA_POR_TEMPORADA
+    assert dinheiro_disponivel(equipe) == antes["financas"] + RENDA_DA_VIRADA
     assert equipe.to_dict() == antes
 
 
@@ -140,7 +154,7 @@ def test_dinheiro_disponivel_soma_a_cota_sem_alterar_a_equipe():
 
 def _financas_para(compra, folga=0):
     """Finanças para que o disponível seja o custo da compra + `folga`."""
-    return custo_da_compra(50, compra) - COTA_POR_TEMPORADA + folga
+    return custo_da_compra(50, compra) - RENDA_DA_VIRADA + folga
 
 
 def test_compra_que_usa_todo_o_dinheiro_e_valida():
@@ -205,7 +219,7 @@ def test_rival_com_forca_maxima_usa_a_verba_inteira_em_marketing():
 
     for semente in range(50):
         parte = random.Random(semente).uniform(RIVAL_GASTO_MINIMO, RIVAL_GASTO_MAXIMO)
-        verba = int((financas + COTA_POR_TEMPORADA) * parte)
+        verba = int((financas + RENDA_DA_VIRADA) * parte)
 
         compra = decidir_compra_do_rival(rival, random.Random(semente))
 
@@ -237,12 +251,25 @@ def test_virada_aplica_a_compra_do_jogador():
     evolucoes = virar_temporada(times, jogador, COMPRA_PEQUENA, random.Random(1))
 
     assert jogador.forca == 52
-    assert jogador.fas == 100_000 + TORCEDORES_POR_PACOTE
-    assert jogador.financas == 10_000_000 + COTA_POR_TEMPORADA - gasto
-    assert evolucoes[4] == Evolucao(5, 50, 52, 100_000, jogador.fas, gasto)
+    assert jogador.fas == FAS + TORCEDORES_POR_PACOTE
+    assert jogador.financas == 10_000_000 + RENDA_DA_VIRADA - gasto
+    assert evolucoes[4] == Evolucao(5, 50, 52, FAS, jogador.fas, gasto)
 
 
-def test_pular_paga_a_cota_a_todos_e_os_rivais_investem():
+def test_marketing_so_aumenta_a_bilheteria_da_virada_seguinte():
+    times = _elenco()
+    jogador = times[0]
+
+    virar_temporada(times, jogador, Compra(pacotes_marketing=1), random.Random(1))
+    saldo = jogador.financas
+    assert saldo == 10_000_000 + RENDA_DA_VIRADA - PRECO_PACOTE_MARKETING
+
+    virar_temporada(times, jogador, Compra(), random.Random(1))
+    ganho_do_pacote = TORCEDORES_POR_PACOTE * RENDA_POR_TORCEDOR
+    assert jogador.financas == saldo + RENDA_DA_VIRADA + ganho_do_pacote
+
+
+def test_pular_paga_cota_e_bilheteria_a_todos_e_os_rivais_investem():
     times = _elenco()
     jogador = times[0]
 
@@ -253,7 +280,7 @@ def test_pular_paga_a_cota_a_todos_e_os_rivais_investem():
     assert jogador.forca == 50
     assert all(evolucao.gasto > 0 for evolucao in evolucoes[1:])
     for time, evolucao in zip(times, evolucoes):
-        assert time.financas == 10_000_000 + COTA_POR_TEMPORADA - evolucao.gasto
+        assert time.financas == 10_000_000 + RENDA_DA_VIRADA - evolucao.gasto
         assert (time.forca, time.fas) == (evolucao.forca_depois, evolucao.torcida_depois)
 
 

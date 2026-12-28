@@ -1,4 +1,4 @@
-"""Equilíbrio do investimento entre temporadas (E-024-T2).
+"""Equilíbrio do investimento entre temporadas (E-024-T2 e T10).
 
 Joga carreiras inteiras sem interface, com as regras reais (partidas,
 pênaltis, prêmios e `virar_temporada`), e confere as metas do plano. O
@@ -19,6 +19,7 @@ from campeonato import montar_confrontos_fase, registro_da_fase, sortear_classif
 from equipe import Equipe
 from investimento import (
     COTA_POR_TEMPORADA,
+    PRECO_PACOTE_MARKETING,
     Compra,
     dinheiro_disponivel,
     maximo_de_pacotes,
@@ -37,6 +38,19 @@ PRIMEIRA_TEMPORADA_MADURA = 4
 
 FORCA_PARA_DIVERSIFICAR = 80
 """A partir desta força o investidor divide a verba com o marketing."""
+
+PARTE_GASTA_POR_ANO = 0.45
+"""Parte do dinheiro disponível usada nas estratégias que comparam marketing e força."""
+
+CARREIRAS_DA_MISTURA = 200
+"""Mais carreiras: misturar rende só uns 3 pontos percentuais a mais que
+comprar só força, e com poucas carreiras a sorte esconderia a diferença."""
+
+FORTES = 4
+"""Quantos times contam como os mais fortes da temporada."""
+
+TEMPORADAS_COM_FORCAS_DIFERENTES = range(4, 11)
+"""Antes, os times ainda são parecidos; depois, muitos já empatam em 100."""
 
 
 # --- Estratégias do jogador -------------------------------------------------
@@ -66,6 +80,22 @@ def gastador(time: Equipe) -> Compra:
 ESTRATEGIAS = (poupador, investidor, gastador)
 
 
+def com_marketing(fatia: float) -> Callable[[Equipe], Compra]:
+    """Estratégia que gasta `PARTE_GASTA_POR_ANO` do dinheiro por ano.
+
+    A `fatia` da verba vai para marketing (pacotes inteiros, até o limite) e
+    o resto para força: 0 = tudo em força; 1 = marketing, com o troco em força.
+    """
+
+    def comprar(time: Equipe) -> Compra:
+        verba = int(dinheiro_disponivel(time) * PARTE_GASTA_POR_ANO)
+        pacotes = maximo_de_pacotes(int(verba * fatia))
+        verba_forca = verba - pacotes * PRECO_PACOTE_MARKETING
+        return Compra(maximo_de_pontos(time.forca, verba_forca), pacotes)
+
+    return comprar
+
+
 # --- Simulação --------------------------------------------------------------
 
 
@@ -75,7 +105,9 @@ class Medidas:
 
     `titulos[t]` conta os títulos do jogador na temporada `t` (a partir de 1),
     somando todas as carreiras. As forças são dos rivais, uma lista por
-    carreira, depois da virada da temporada 5 e da 10.
+    carreira, depois da virada da temporada 5 e da 10. `campeoes_fortes`
+    conta os campeões (qualquer time) que começaram a temporada entre os
+    `FORTES` mais fortes, só em `TEMPORADAS_COM_FORCAS_DIFERENTES`.
     """
 
     carreiras: int
@@ -85,11 +117,16 @@ class Medidas:
     forcas_apos_5: list[list[int]] = field(default_factory=list)
     forcas_apos_10: list[list[int]] = field(default_factory=list)
     fatias_do_maior_campeao: list[float] = field(default_factory=list)
+    campeoes_fortes: int = 0
 
     def fatia_de_titulos(self, desde: int = 1) -> float:
         """Fração das temporadas, a partir de `desde`, vencidas pelo jogador."""
         titulos = sum(n for temporada, n in self.titulos.items() if temporada >= desde)
         return titulos / (self.carreiras * (TEMPORADAS - desde + 1))
+
+    def fatia_dos_fortes(self) -> float:
+        """Fração dos títulos que ficou com os `FORTES` mais fortes do ano."""
+        return self.campeoes_fortes / (self.carreiras * len(TEMPORADAS_COM_FORCAS_DIFERENTES))
 
 
 def _jogar_temporada(times: list[Equipe], pesos: Pesos) -> Equipe:
@@ -122,8 +159,13 @@ def simular_carreiras(
             times = [Equipe(f"Time {id_time}", id=id_time) for id_time in range(1, TIMES + 1)]
             jogador, rivais = times[0], times[1:]
             for temporada in range(1, TEMPORADAS + 1):
-                if _jogar_temporada(times, pesos) is jogador:
+                # A força só muda na virada: aqui ainda é a do começo da temporada.
+                campeao = _jogar_temporada(times, pesos)
+                if campeao is jogador:
                     medidas.titulos[temporada] += 1
+                mais_fortes = sum(time.forca > campeao.forca for time in times)
+                if temporada in TEMPORADAS_COM_FORCAS_DIFERENTES and mais_fortes < FORTES:
+                    medidas.campeoes_fortes += 1
                 virar_temporada(times, jogador, estrategia(jogador))
                 if temporada == 5:
                     medidas.forcas_apos_5.append([rival.forca for rival in rivais])
@@ -171,6 +213,27 @@ def test_nenhuma_estrategia_domina_os_titulos(medida):
 
 def test_maior_campeao_nao_monopoliza_a_carreira(medida):
     assert mean(medida.fatias_do_maior_campeao) <= 0.30
+
+
+def test_forca_ajuda_mas_nao_decide_o_campeonato(medidas):
+    """Teto para `partida.COEF_FORCA`: os 4 mais fortes ficam com cerca de 38%
+    dos títulos com 3,6, 45% com 6 e 52% com 8 (empate na força também conta)."""
+    assert mean(medida.fatia_dos_fortes() for medida in medidas.values()) <= 0.43
+
+
+def test_misturar_marketing_rende_pelo_menos_o_mesmo_que_so_forca():
+    so_forca, mistura = (
+        simular_carreiras(com_marketing(fatia), Pesos(), CARREIRAS_DA_MISTURA).fatia_de_titulos()
+        for fatia in (0, 0.3)
+    )
+
+    assert mistura >= so_forca
+
+
+def test_so_marketing_nao_domina_os_titulos():
+    chance_justa = 1 / TIMES
+
+    assert simular_carreiras(com_marketing(1), Pesos()).fatia_de_titulos() <= 3 * chance_justa
 
 
 def test_investir_rende_pelo_menos_o_dobro_de_titulos(medidas):

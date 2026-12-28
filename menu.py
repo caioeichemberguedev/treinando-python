@@ -8,6 +8,7 @@ from investimento import (
     COTA_POR_TEMPORADA,
     FORCA_MAXIMA,
     PRECO_PACOTE_MARKETING,
+    RENDA_POR_TORCEDOR,
     TORCEDORES_POR_PACOTE,
     Compra,
     Evolucao,
@@ -17,6 +18,7 @@ from investimento import (
     erros_da_compra,
     maximo_de_pacotes,
     maximo_de_pontos,
+    renda_de_bilheteria,
     rivais_que_mais_cresceram,
     virar_temporada,
 )
@@ -281,13 +283,13 @@ def menu_pos_temporada(campeonato, temporada, campeao, historico):
 
 
 def _exibir_opcoes_de_investimento(time: Equipe, temporada: int, pesos: Pesos) -> None:
-    """Mostra saldo, cota, preços e avisos da etapa de investimento."""
+    """Mostra saldo, cota, bilheteria, preços e avisos da etapa de investimento."""
     disponivel = dinheiro_disponivel(time)
     print(f"\n=== Investimento para a temporada {temporada} ===")
     print(f"{time.nome}: ⚡ força {time.forca}/{FORCA_MAXIMA} | 👥 {time.fas:,} torcedores")
     print(
         f"💰 Saldo R$ {time.financas:,} + cota da temporada R$ {COTA_POR_TEMPORADA:,} "
-        f"= R$ {disponivel:,} disponíveis"
+        f"+ bilheteria R$ {renda_de_bilheteria(time):,} = R$ {disponivel:,} disponíveis"
     )
     if time.forca < FORCA_MAXIMA:
         print(
@@ -298,17 +300,20 @@ def _exibir_opcoes_de_investimento(time: Equipe, temporada: int, pesos: Pesos) -
         print("Reforços: a força do time já está no máximo.")
     print(
         f"Marketing: cada pacote custa R$ {PRECO_PACOTE_MARKETING:,} e traz {TORCEDORES_POR_PACOTE:,} "
-        f"torcedores (dá para comprar até {maximo_de_pacotes(disponivel)})."
+        f"torcedores (dá para comprar até {maximo_de_pacotes(disponivel)}). "
+        f"Cada torcedor rende R$ {RENDA_POR_TORCEDOR:,} de bilheteria todo ano, a partir da próxima virada."
     )
 
     if pesos.financas > 0:
-        avisos = ["Guarde uma reserva: o dinheiro em caixa também ajuda nas partidas."]
+        avisos = ["Guardar uma reserva também ajuda nas partidas, mas pouco."]
     else:
         avisos = ["O peso das finanças é 0: o dinheiro guardado não muda as partidas."]
     if pesos.forca == 0:
         avisos.append("O peso da força é 0: reforços não mudam as partidas.")
     if pesos.torcida == 0:
-        avisos.append("O peso da torcida é 0: marketing não muda as partidas.")
+        avisos.append(
+            "O peso da torcida é 0: marketing não muda as partidas, mas continua rendendo bilheteria todo ano."
+        )
     for aviso in avisos:
         print(COR_TXT.ATENCAO, aviso, COR_TXT.NORMAL)
 
@@ -355,7 +360,7 @@ def escolher_investimento(time: Equipe, temporada: int, pesos: Pesos) -> Compra 
     """Etapa de investimento antes da `temporada` (E-024). Devolve a compra
     do jogador (`Compra()` se pulou) ou `None` se ele quis sair.
 
-    Só pergunta: a cota e as compras são aplicadas por quem chama, com
+    Só pergunta: cota, bilheteria e compras são aplicadas por quem chama, com
     `investimento.virar_temporada`.
     """
     while True:
@@ -445,8 +450,8 @@ def rodar_temporada(
     retrato com eles; a próxima fase já é simulada com os pesos novos.
 
     Investimento (E-024): com `classificados=None` e `historico`, a virada
-    começa pela etapa de investimento. Cota, compras (do jogador e dos
-    rivais) e sorteio acontecem juntos, ao confirmar ou pular, e vão para o
+    começa pela etapa de investimento. Cota, bilheteria, compras (do jogador
+    e dos rivais) e sorteio acontecem juntos, ao confirmar ou pular, e vão para o
     save numa gravação só; `sair` não muda nada e carregar volta à etapa.
     Por isso `time_escolhido` e os `classificados` precisam ser os próprios
     objetos de `times`, o elenco inteiro que vai em toda gravação.

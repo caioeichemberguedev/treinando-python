@@ -22,7 +22,7 @@ COEF_FORCA = 3.6
 
 Com o valor antigo (1,2), gastar em força mal mudava os títulos, porque o
 dinheiro guardado também ajuda (`COEF_FINANCAS`). Com 3,6, quem investe
-todo ano ganha perto da chance justa (1 em 16) e quem nunca investe quase
+todo ano ganha bem mais títulos que quem só guarda, que quase
 não ganha. As metas estão em `tests/test_equilibrio_investimento.py`.
 """
 

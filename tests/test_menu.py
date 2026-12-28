@@ -942,6 +942,11 @@ def entre_temporadas(temporada_previsivel):
     return nome, times
 
 
+def _renda_da_virada(time):
+    """O que o time recebe na virada: cota + bilheteria da torcida atual."""
+    return investimento.COTA_POR_TEMPORADA + time.fas * investimento.RENDA_POR_TORCEDOR
+
+
 def _por_id(times):
     return {time.id: time.to_dict() for time in times}
 
@@ -978,7 +983,7 @@ def test_investir_grava_a_temporada_nova_com_forca_torcida_e_saldo(monkeypatch, 
     custo = investimento.custo_da_compra(jogador.forca, compra)
     assert escolhido.forca == jogador.forca + 3
     assert escolhido.fas == jogador.fas + 2 * investimento.TORCEDORES_POR_PACOTE
-    assert escolhido.financas == jogador.financas + investimento.COTA_POR_TEMPORADA - custo
+    assert escolhido.financas == jogador.financas + _renda_da_virada(jogador) - custo
     assert _por_id(salvo["elenco"]) == esperado  # rivais também investiram
 
     saida = capsys.readouterr().out
@@ -988,7 +993,7 @@ def test_investir_grava_a_temporada_nova_com_forca_torcida_e_saldo(monkeypatch, 
     assert resumo.count("\n- ") == 3
 
 
-def test_enter_pula_o_investimento_mas_recebe_a_cota(monkeypatch, entre_temporadas):
+def test_enter_pula_o_investimento_mas_recebe_cota_e_bilheteria(monkeypatch, entre_temporadas):
     nome, times = entre_temporadas
     esperado = _virada_esperada(times, Compra(), semente=8)
     _parar_depois_de_gravar(monkeypatch)
@@ -999,7 +1004,7 @@ def test_enter_pula_o_investimento_mas_recebe_a_cota(monkeypatch, entre_temporad
 
     salvo = persistencia.carregar_jogo_salvo(nome)
     assert salvo["classificados"] is not None
-    assert salvo["time_escolhido"].financas == times[0].financas + investimento.COTA_POR_TEMPORADA
+    assert salvo["time_escolhido"].financas == times[0].financas + _renda_da_virada(times[0])
     assert salvo["time_escolhido"].forca == times[0].forca
     assert _por_id(salvo["elenco"]) == esperado
 
@@ -1020,7 +1025,7 @@ def test_sair_da_etapa_nao_grava_e_carregar_volta_a_ela_sem_cota_em_dobro(monkey
     _carregar_pelo_menu(monkeypatch, nome, _quatro_times())
 
     escolhido = persistencia.carregar_jogo_salvo(nome)["time_escolhido"]
-    assert escolhido.financas == times[0].financas + investimento.COTA_POR_TEMPORADA
+    assert escolhido.financas == times[0].financas + _renda_da_virada(times[0])
 
 
 def test_seguir_para_a_proxima_temporada_abre_a_etapa_uma_vez(monkeypatch, temporada_previsivel):
@@ -1196,7 +1201,7 @@ def test_compra_invalida_mostra_o_erro_e_pergunta_de_novo(monkeypatch, capsys):
     assert "Responda 's' ou 'n'." in saida
 
 
-def test_etapa_mostra_saldo_cota_e_precos(monkeypatch, capsys):
+def test_etapa_mostra_saldo_cota_bilheteria_e_precos(monkeypatch, capsys):
     time = _times_evoluidos()[0]
     _simular_teclado(monkeypatch, ["sair"])
 
@@ -1207,12 +1212,14 @@ def test_etapa_mostra_saldo_cota_e_precos(monkeypatch, capsys):
     for valor in (
         time.financas,
         investimento.COTA_POR_TEMPORADA,
+        investimento.renda_de_bilheteria(time),
         investimento.dinheiro_disponivel(time),
         investimento.custo_do_ponto(time.forca + 1),
         investimento.PRECO_PACOTE_MARKETING,
     ):
         assert f"R$ {valor:,}" in saida
-    assert "Guarde uma reserva" in saida
+    assert f"Cada torcedor rende R$ {investimento.RENDA_POR_TORCEDOR:,} de bilheteria todo ano" in saida
+    assert "Guardar uma reserva também ajuda nas partidas, mas pouco." in saida
     assert "é 0:" not in saida
 
 
@@ -1223,9 +1230,11 @@ def test_etapa_avisa_quando_o_peso_e_zero(monkeypatch, capsys):
 
     saida = capsys.readouterr().out
     assert "O peso da força é 0" in saida
-    assert "O peso da torcida é 0" in saida
+    assert (
+        "O peso da torcida é 0: marketing não muda as partidas, mas continua rendendo bilheteria todo ano."
+    ) in saida
     assert "O peso das finanças é 0" in saida
-    assert "Guarde uma reserva" not in saida
+    assert "Guardar uma reserva" not in saida
 
 
 def test_etapa_com_forca_maxima_so_aceita_marketing(monkeypatch, capsys):

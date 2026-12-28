@@ -13,7 +13,7 @@ import persistencia
 from dados import conexao
 from dados.conexao import abrir
 from equipe import Equipe
-from investimento import COTA_POR_TEMPORADA
+from investimento import COTA_POR_TEMPORADA, renda_de_bilheteria
 
 CAMPEONATO = "Campeonato Teste"
 NOME_SAVE = "1_01_01_2026"
@@ -323,4 +323,5 @@ def test_investimento_com_save_travado_e_enter_paga_uma_cota_so(monkeypatch, tim
     salvo = persistencia.carregar_jogo_salvo(NOME_SAVE)
     assert len(tentativas) == 2
     assert salvo["classificados"] is not None
-    assert salvo["time_escolhido"].financas == times[0].financas + COTA_POR_TEMPORADA
+    recebido = COTA_POR_TEMPORADA + renda_de_bilheteria(times[0])
+    assert salvo["time_escolhido"].financas == times[0].financas + recebido
