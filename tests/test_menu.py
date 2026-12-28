@@ -783,3 +783,114 @@ def test_exibir_historico_jogos_fase_antiga_mostra_jogo_unico(monkeypatch, capsy
     assert final.endswith("-> São Paulo (jogo único (pênaltis))")
     assert sum("(jogo único (pênaltis))" in linha for linha in linhas) == 3
     assert "agregado" not in "\n".join(linhas)
+
+
+# --- A carreira joga com cópias do elenco base (E-024-T4) ---
+
+
+def _valores(times):
+    return [time.to_dict() for time in times]
+
+
+@pytest.fixture
+def temporada_previsivel(monkeypatch, terminal_real):
+    """Temporadas sem pênaltis: o time de menor id sempre vence."""
+    monkeypatch.setattr("campeonato.simular_partida", _partida_sem_empate([]))
+
+
+def _iniciar_carreira(monkeypatch, times):
+    """Novo jogo com o primeiro time do primeiro campeonato e pesos padrão."""
+    _input_por_trecho(monkeypatch, {"> ": "1"}, padrao="")
+    menu.novo_jogo({"Campeonato Teste": times})
+
+
+def test_novo_jogo_nao_altera_o_elenco_base(monkeypatch, temporada_previsivel):
+    times = _quatro_times()
+    antes = _valores(times)
+
+    _iniciar_carreira(monkeypatch, times)
+
+    (nome,) = persistencia.listar_saves()
+    salvo = persistencia.carregar_jogo_salvo(nome)
+    assert salvo["temporada"] == 2027
+    assert salvo["time_escolhido"].titulos == 1  # a carreira evoluiu
+    assert _valores(times) == antes
+
+
+@pytest.mark.parametrize("no_meio", [True, False], ids=["no_meio_da_temporada", "entre_temporadas"])
+def test_carregar_jogo_nao_altera_o_elenco_base(monkeypatch, temporada_previsivel, no_meio):
+    """Joga a temporada carregada e a seguinte (sorteada do elenco base)."""
+    times = _quatro_times()
+    antes = _valores(times)
+    nome = persistencia.gerar_nome_save()
+    persistencia.salvar_jogo(nome, "Campeonato Teste", times[0], 2026, list(times) if no_meio else None)
+    seguir = iter([True, False])
+    monkeypatch.setattr(menu, "menu_pos_temporada", lambda *args: next(seguir))
+    _input_por_trecho(monkeypatch, {}, padrao="")
+
+    _carregar_pelo_menu(monkeypatch, nome, times)
+
+    salvo = persistencia.carregar_jogo_salvo(nome)
+    assert salvo["temporada"] == 2028
+    assert salvo["time_escolhido"].titulos == 2
+    assert _valores(times) == antes
+
+
+def test_segunda_carreira_na_mesma_sessao_comeca_com_os_valores_base(monkeypatch, temporada_previsivel):
+    times = _quatro_times()
+    antes = _valores(times)
+    _iniciar_carreira(monkeypatch, times)
+    (primeira,) = persistencia.listar_saves()
+
+    monkeypatch.setattr(menu, "rodar_temporada", lambda *args: None)  # só o save inicial
+    _iniciar_carreira(monkeypatch, times)
+
+    (segunda,) = set(persistencia.listar_saves()) - {primeira}
+    salvo = persistencia.carregar_jogo_salvo(segunda)
+    assert sorted(_valores(salvo["classificados"]), key=lambda time: time["id"]) == antes
+
+
+def test_editar_equipe_depois_de_jogar_nao_grava_a_evolucao(monkeypatch, tmp_path, temporada_previsivel):
+    monkeypatch.setattr(persistencia, "ARQUIVO_EQUIPES", str(tmp_path / "equipes.json"))
+    times = _quatro_times()
+    esperado = _valores(times)
+    esperado[0]["forca"] = 77
+    persistencia.salvar_equipes({"Campeonato Teste": times})
+    opcoes = iter([
+        "1", "1", "1",  # novo jogo: campeonato e time
+        "3", "1", "e", "3", "v", "v",  # editar equipes: força do time escolhido
+        "6",
+    ])
+    respostas = {"Número da equipe": "1", "Nova força": "77", "Editar outro campeonato": "n"}
+
+    def responder(mensagem=""):
+        if mensagem == "> ":
+            return next(opcoes)
+        return next((resposta for trecho, resposta in respostas.items() if trecho in mensagem), "")
+
+    monkeypatch.setattr("builtins.input", responder)
+
+    menu.menu_principal()
+
+    assert _valores(persistencia.carregar_equipes()["Campeonato Teste"]) == esperado
+
+
+@pytest.mark.parametrize("carregada", [False, True], ids=["novo_jogo", "carregar_jogo"])
+def test_time_escolhido_e_o_mesmo_objeto_da_lista_e_nao_do_elenco_base(monkeypatch, carregada):
+    times = _quatro_times()
+    chamadas = []
+    monkeypatch.setattr(menu, "rodar_temporada", lambda *args: chamadas.append(args))
+    if carregada:
+        nome = persistencia.gerar_nome_save()
+        persistencia.salvar_jogo(nome, "Campeonato Teste", times[0], 2026, list(times))
+        _carregar_pelo_menu(monkeypatch, nome, times)
+    else:
+        _iniciar_carreira(monkeypatch, times)
+
+    (args,) = chamadas
+    escolhido, classificados, jogados = args[2], args[4], args[5]
+    assert [time.id for time in jogados] == [time.id for time in times]  # mesma ordem
+    assert any(time is escolhido for time in jogados)
+    assert any(time is escolhido for time in classificados)
+    ids_base = {id(time) for time in times}
+    assert not any(id(time) in ids_base for time in jogados + classificados)

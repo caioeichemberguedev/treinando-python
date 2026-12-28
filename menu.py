@@ -2,6 +2,7 @@ import os
 
 from catalogo import nome_para_exibir
 from cores import COR_TXT
+from equipe import Equipe
 from estatisticas import detalhe_do_confronto
 from partida import PESO_MAXIMO, PESO_MINIMO, Pesos
 from campeonato import (
@@ -433,9 +434,15 @@ def rodar_temporada(
             return
 
 
+def _copiar_times(times: list[Equipe]) -> list[Equipe]:
+    """Lista nova com uma cópia independente de cada time: a carreira evolui
+    as cópias e o elenco base do menu principal fica como está (E-024-T4)."""
+    return [Equipe.from_dict(time.to_dict()) for time in times]
+
+
 def novo_jogo(equipes):
     campeonato = escolher_campeonato(equipes)
-    times = equipes[campeonato]
+    times = _copiar_times(equipes[campeonato])
 
     if len(times) < 2:
         print(COR_TXT.ERRO, "Esse campeonato precisa de pelo menos 2 equipes.", COR_TXT.NORMAL)
@@ -461,7 +468,8 @@ def carregar_jogo(equipes):
     campeonato = dados["campeonato"]
     # B-020: no elenco base, o time do jogador é o `time_escolhido` carregado
     # (com os títulos da carreira) — vale para o sorteio de agora e dos próximos.
-    times = unificar_time_escolhido(dados["time_escolhido"], equipes.get(campeonato, []))
+    # Os demais times são cópias, para a carreira não alterar o elenco base.
+    times = unificar_time_escolhido(dados["time_escolhido"], _copiar_times(equipes.get(campeonato, [])))
     historico = dados.get("historico", [])
     rodar_temporada(
         nome_save,
